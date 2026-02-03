@@ -116,6 +116,17 @@ function hasMod<K extends Mod["kind"]>(kind: K) {
   return state.player.items.some((it) => it.mods.some((m) => m.kind === kind));
 }
 
+let renderPending = false;
+
+function scheduleRender() {
+  if (renderPending) return;
+  renderPending = true;
+  requestAnimationFrame(() => {
+    renderPending = false;
+    render();
+  });
+}
+
 function render() {
   const p = state.player;
   const hpRatio = clamp(p.hp / p.maxHp, 0, 1);
@@ -233,6 +244,7 @@ function startFight() {
   state.auto = true;
   state.chainsThisFight = 0;
   pushLog(`敵が現れた：${state.enemy.name}`);
+  scheduleRender();
 }
 
 function rollLoot(): Item[] {
@@ -290,6 +302,7 @@ function applyItem(item: Item) {
 
   p.items.push(item);
   pushLog(`装備：${item.name}`);
+  scheduleRender();
 }
 
 function rest() {
@@ -299,6 +312,7 @@ function rest() {
   const ratio = sumMods("heal_to_barrier", (m) => m.ratio);
   if (ratio > 0) p.barrier += heal * ratio;
   pushLog(`休息：+${heal}${ratio > 0 ? "（バリア生成）" : ""}`);
+  scheduleRender();
 }
 
 function shop() {
@@ -309,12 +323,14 @@ function shop() {
   const c: Item = { name: "怪しい巻物", rarity: "rare", power: 14, mods: [{ kind: "self_poison_on_hit", dmg: 3 }], note: "強いが自傷" };
   state.loot = [a, b, c];
   pushLog("商人：取引だ。");
+  scheduleRender();
 }
 
 function openChest() {
   state.scene = "loot";
   state.loot = rollLoot();
   pushLog("宝箱を開けた！");
+  scheduleRender();
 }
 
 function escapeFight() {
@@ -323,6 +339,7 @@ function escapeFight() {
   state.scene = "explore";
   state.enemy = null;
   pushLog("撤退した（HP半減）");
+  scheduleRender();
 }
 
 function playerAttack(): { dmg: number; overkill: number; crit: boolean; executed: boolean } {
@@ -435,17 +452,8 @@ function fightTick() {
     state.scene = "gameover";
     pushLog("倒れた……");
   }
-}
 
-function update(dt: number) {
-  if (state.scene !== "fight") return;
-  if (!state.auto) return;
-
-  state.tickAcc += dt;
-  while (state.tickAcc >= TICK && state.scene === "fight" && state.auto) {
-    state.tickAcc -= TICK;
-    fightTick();
-  }
+  scheduleRender();
 }
 
 function restart() {
@@ -461,9 +469,12 @@ function restart() {
   state.killsThisRoom = 0;
   state.player = { hp: 80, maxHp: 80, atk: 10, crit: 0.12, barrier: 0, regen: 0, items: [] };
   pushLog("再開！");
+  scheduleRender();
 }
 
-actionsEl.addEventListener("click", (ev) => {
+let pointerHandled = false;
+
+function handleActionEvent(ev: Event) {
   const t = ev.target as HTMLElement;
   const btn = t.closest<HTMLButtonElement>("button[data-act]");
   if (!btn) return;
@@ -475,7 +486,6 @@ actionsEl.addEventListener("click", (ev) => {
     if (act === "rest") rest();
     if (act === "shop") shop();
     state.room += 1;
-    render();
     return;
   }
 
@@ -483,7 +493,7 @@ actionsEl.addEventListener("click", (ev) => {
     if (act === "toggle-auto") state.auto = !state.auto;
     if (act === "tick") fightTick();
     if (act === "escape") escapeFight();
-    render();
+    scheduleRender();
     return;
   }
 
@@ -503,23 +513,34 @@ actionsEl.addEventListener("click", (ev) => {
       state.scene = "explore";
     }
     if (act === "skip") state.scene = "explore";
-    render();
+    scheduleRender();
     return;
   }
 
   if (state.scene === "gameover") {
     if (act === "restart") restart();
-    render();
+    scheduleRender();
   }
-});
-
-function frame(now: number) {
-  // 60fps相当でupdate
-  update(1 / 60);
-  render();
-  requestAnimationFrame(frame);
 }
 
+actionsEl.addEventListener("pointerdown", (ev) => {
+  const t = ev.target as HTMLElement;
+  if (!t.closest("button[data-act]")) return;
+  pointerHandled = true;
+  handleActionEvent(ev);
+});
+
+actionsEl.addEventListener("click", (ev) => {
+  if (pointerHandled) {
+    pointerHandled = false;
+    return;
+  }
+  handleActionEvent(ev);
+});
+
 pushLog("テキストハクスラ：自動ティック戦闘（0.5秒）");
-render();
-requestAnimationFrame(frame);
+scheduleRender();
+setInterval(() => {
+  if (state.scene !== "fight" || !state.auto) return;
+  fightTick();
+}, TICK * 1000);
