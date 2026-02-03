@@ -19,23 +19,61 @@ type WaveStats = {
   dps: number
 }
 
+type Weapon = {
+  name: string
+  description: string
+  damage: number
+  interval: number
+  chainRadius: number
+  chainSpread: number
+  chainFalloff: number
+}
+
 const DEBUG = false
 const WAVE_DURATION = 30
 const MAX_ENEMIES = 180
 const SPAWN_PER_SECOND = 6
 const ENEMY_SPEED = 22
 const PLAYER_SPEED = 140
-const PLAYER_RADIUS = 10
-const PLAYER_MAX_HP = 100
-const PLAYER_START_LIVES = 3
-const ATTACK_INTERVAL = 0.32
-const BASE_DAMAGE = 8
-const ENEMY_CONTACT_DAMAGE = 18
-const DAMAGE_COOLDOWN = 0.7
-const RESPAWN_GRACE = 1.8
-const CHAIN_RADIUS = 80
-const CHAIN_SPREAD = 2
-const CHAIN_FALLOFF = 0.6
+
+const WEAPONS: Weapon[] = [
+  {
+    name: 'スパークブレード',
+    description: '軽量な近接ブレード。素早く切り裂く。',
+    damage: 8,
+    interval: 0.32,
+    chainRadius: 80,
+    chainSpread: 2,
+    chainFalloff: 0.6,
+  },
+  {
+    name: 'トリプルノヴァ',
+    description: '光弾が弧を描き、連鎖範囲が拡大。',
+    damage: 10,
+    interval: 0.28,
+    chainRadius: 100,
+    chainSpread: 2,
+    chainFalloff: 0.65,
+  },
+  {
+    name: 'バーストランス',
+    description: '一撃が重く、連鎖回数が増える。',
+    damage: 13,
+    interval: 0.36,
+    chainRadius: 90,
+    chainSpread: 3,
+    chainFalloff: 0.7,
+  },
+  {
+    name: 'レイヴンボルト',
+    description: '高出力の電撃で蒸発を加速。',
+    damage: 16,
+    interval: 0.3,
+    chainRadius: 120,
+    chainSpread: 3,
+    chainFalloff: 0.75,
+  },
+]
 
 const app = document.querySelector<HTMLDivElement>('#app')
 if (!app) throw new Error('app element not found')
@@ -58,7 +96,9 @@ const state = {
   enemyId: 0,
   attackTimer: 0,
   chainPulse: 0,
-  gameOver: false,
+  weaponIndex: 0,
+  weaponNoticeTimer: 0,
+  lastWeaponName: '',
   player: {
     pos: { x: 0, y: 0 },
     target: { x: 0, y: 0 },
@@ -148,7 +188,8 @@ const killEnemy = (enemy: Enemy, overkill: number) => {
 }
 
 const triggerChain = (origin: Vec2, power: number, depth: number) => {
-  if (power <= 0 || depth > CHAIN_SPREAD) return
+  const weapon = WEAPONS[state.weaponIndex]
+  if (power <= 0 || depth > weapon.chainSpread) return
   state.waveChains += 1
   state.chainPulse = Math.min(1, state.chainPulse + 0.25)
   const candidates = state.enemies
@@ -157,7 +198,7 @@ const triggerChain = (origin: Vec2, power: number, depth: number) => {
       enemy,
       dist: Math.hypot(enemy.pos.x - origin.x, enemy.pos.y - origin.y),
     }))
-    .filter((entry) => entry.dist <= CHAIN_RADIUS)
+    .filter((entry) => entry.dist <= weapon.chainRadius)
     .sort((a, b) => a.dist - b.dist)
     .slice(0, 4)
 
@@ -165,7 +206,7 @@ const triggerChain = (origin: Vec2, power: number, depth: number) => {
     const damage = power * rand(0.5, 0.9)
     enemy.hp -= damage
     if (enemy.hp <= 0) {
-      killEnemy(enemy, Math.max(0, damage + enemy.hp) * CHAIN_FALLOFF)
+      killEnemy(enemy, Math.max(0, damage + enemy.hp) * weapon.chainFalloff)
     }
   }
 }
@@ -186,7 +227,8 @@ const attackNearest = () => {
     }
   }
   if (!nearest) return
-  const damage = BASE_DAMAGE + rand(0, 4)
+  const weapon = WEAPONS[state.weaponIndex]
+  const damage = weapon.damage + rand(0, 4)
   nearest.hp -= damage
   if (nearest.hp <= 0) {
     killEnemy(nearest, Math.max(0, damage + nearest.hp))
@@ -258,6 +300,18 @@ const updateWave = (dt: number) => {
       chains: state.waveChains,
       dps,
     }
+    const nextWeaponIndex = Math.min(
+      state.weaponIndex + 1,
+      WEAPONS.length - 1,
+    )
+    if (nextWeaponIndex !== state.weaponIndex) {
+      state.weaponIndex = nextWeaponIndex
+      state.lastWeaponName = WEAPONS[nextWeaponIndex].name
+      state.weaponNoticeTimer = 4
+    } else {
+      state.lastWeaponName = ''
+      state.weaponNoticeTimer = 2
+    }
     state.waveIndex += 1
     state.waveTime = 0
     state.waveKills = 0
@@ -277,7 +331,7 @@ const update = (dt: number) => {
 
   state.attackTimer -= dt
   if (state.attackTimer <= 0) {
-    state.attackTimer = ATTACK_INTERVAL
+    state.attackTimer = WEAPONS[state.weaponIndex].interval
     attackNearest()
   }
 
@@ -287,7 +341,8 @@ const update = (dt: number) => {
   if (Math.random() < SPAWN_PER_SECOND * dt - spawnCount) spawnEnemy()
 
   state.chainPulse = Math.max(0, state.chainPulse - dt * 0.7)
-  state.player.invulnerable = Math.max(0, state.player.invulnerable - dt)
+  state.weaponNoticeTimer = Math.max(0, state.weaponNoticeTimer - dt)
+
   removeDead()
 }
 
@@ -394,6 +449,23 @@ const drawHud = () => {
     ctx.fillText(`蒸発 ${state.lastWave.kills}`, 24, 196)
     ctx.fillText(`CHAIN ${state.lastWave.chains}`, 24, 216)
     ctx.fillText(`KPS ${state.lastWave.dps.toFixed(1)}`, 24, 236)
+  }
+
+  const currentWeapon = WEAPONS[state.weaponIndex]
+  ctx.fillStyle = '#f3f4ff'
+  ctx.textAlign = 'left'
+  ctx.fillText(`武器: ${currentWeapon.name}`, 16, 206)
+  ctx.fillStyle = '#b7bbff'
+  ctx.fillText(currentWeapon.description, 16, 224)
+
+  if (state.weaponNoticeTimer > 0) {
+    ctx.fillStyle = '#ffe6a3'
+    ctx.font = '16px sans-serif'
+    const noticeText = state.lastWeaponName
+      ? `新武器獲得: ${state.lastWeaponName}`
+      : '新武器はこれ以上ありません'
+    ctx.fillText(noticeText, 16, 252)
+    ctx.font = '14px sans-serif'
   }
 
   if (DEBUG) {
