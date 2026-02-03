@@ -35,6 +35,12 @@ const MAX_ENEMIES = 180
 const SPAWN_PER_SECOND = 6
 const ENEMY_SPEED = 22
 const PLAYER_SPEED = 140
+const PLAYER_MAX_HP = 120
+const PLAYER_START_LIVES = 3
+const PLAYER_RADIUS = 16
+const ENEMY_CONTACT_DAMAGE = 12
+const DAMAGE_COOLDOWN = 0.7
+const RESPAWN_GRACE = 2.5
 
 const WEAPONS: Weapon[] = [
   {
@@ -78,12 +84,29 @@ const WEAPONS: Weapon[] = [
 const app = document.querySelector<HTMLDivElement>('#app')
 if (!app) throw new Error('app element not found')
 
-app.innerHTML = `<canvas id="game" aria-label="hacks and slash prototype"></canvas>`
+app.innerHTML = `
+  <div class="game-root">
+    <canvas id="game" aria-label="hacks and slash prototype"></canvas>
+    <div id="weapon-modal" class="weapon-modal is-hidden" role="dialog" aria-modal="true">
+      <div class="weapon-modal__content">
+        <p class="weapon-modal__subtitle">WAVE終了</p>
+        <h2 id="weapon-title" class="weapon-modal__title">武器を選択</h2>
+        <div id="weapon-options" class="weapon-modal__options"></div>
+      </div>
+    </div>
+  </div>
+`
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game')
 if (!canvas) throw new Error('canvas element not found')
 const ctx = canvas.getContext('2d')
 if (!ctx) throw new Error('2d context not found')
+
+const weaponModal = document.querySelector<HTMLDivElement>('#weapon-modal')
+const weaponOptions = document.querySelector<HTMLDivElement>('#weapon-options')
+if (!weaponModal || !weaponOptions) {
+  throw new Error('weapon modal element not found')
+}
 
 const state = {
   time: 0,
@@ -97,8 +120,12 @@ const state = {
   attackTimer: 0,
   chainPulse: 0,
   weaponIndex: 0,
+  weaponChoices: [] as number[],
   weaponNoticeTimer: 0,
   lastWeaponName: '',
+  spawnAcc: 0,
+  paused: false,
+  gameOver: false,
   player: {
     pos: { x: 0, y: 0 },
     target: { x: 0, y: 0 },
@@ -153,6 +180,14 @@ const rand = (min: number, max: number) => min + Math.random() * (max - min)
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value))
 const length = (v: Vec2) => Math.hypot(v.x, v.y)
+const shuffle = <T,>(items: T[]) => {
+  const array = [...items]
+  for (let i = array.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[array[i], array[j]] = [array[j], array[i]]
+  }
+  return array
+}
 
 const spawnEnemy = () => {
   if (state.enemies.length >= MAX_ENEMIES) return
@@ -300,26 +335,12 @@ const updateWave = (dt: number) => {
       chains: state.waveChains,
       dps,
     }
-    const nextWeaponIndex = Math.min(
-      state.weaponIndex + 1,
-      WEAPONS.length - 1,
-    )
-    if (nextWeaponIndex !== state.weaponIndex) {
-      state.weaponIndex = nextWeaponIndex
-      state.lastWeaponName = WEAPONS[nextWeaponIndex].name
-      state.weaponNoticeTimer = 4
-    } else {
-      state.lastWeaponName = ''
-      state.weaponNoticeTimer = 2
-    }
-    state.waveIndex += 1
-    state.waveTime = 0
-    state.waveKills = 0
-    state.waveChains = 0
+    openWeaponSelection()
   }
 }
 
 const update = (dt: number) => {
+  if (state.paused) return
   state.time += dt
   if (state.gameOver) {
     state.player.invulnerable = Math.max(0, state.player.invulnerable - dt)
@@ -335,10 +356,11 @@ const update = (dt: number) => {
     attackNearest()
   }
 
-  const spawnCount = Math.floor(SPAWN_PER_SECOND * dt)
-  for (let i = 0; i < spawnCount; i += 1) spawnEnemy()
-
-  if (Math.random() < SPAWN_PER_SECOND * dt - spawnCount) spawnEnemy()
+  state.spawnAcc += SPAWN_PER_SECOND * dt
+  while (state.spawnAcc >= 1) {
+    spawnEnemy()
+    state.spawnAcc -= 1
+  }
 
   state.chainPulse = Math.max(0, state.chainPulse - dt * 0.7)
   state.weaponNoticeTimer = Math.max(0, state.weaponNoticeTimer - dt)
@@ -501,6 +523,47 @@ const draw = () => {
 let last = performance.now()
 state.player.pos = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
 state.player.target = { ...state.player.pos }
+
+const openWeaponSelection = () => {
+  state.paused = true
+  state.weaponChoices = [
+    state.weaponIndex,
+    ...shuffle(
+      WEAPONS.map((_, index) => index).filter(
+        (index) => index !== state.weaponIndex,
+      ),
+    ).slice(0, 2),
+  ]
+  weaponOptions.innerHTML = ''
+  for (const index of state.weaponChoices) {
+    const weapon = WEAPONS[index]
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'weapon-modal__button'
+    button.innerHTML = `
+      <div class="weapon-modal__name">${weapon.name}</div>
+      <div class="weapon-modal__desc">${weapon.description}</div>
+      <div class="weapon-modal__stats">威力 ${weapon.damage} / 連鎖 ${weapon.chainSpread}</div>
+    `
+    button.addEventListener('click', () => selectWeapon(index))
+    weaponOptions.appendChild(button)
+  }
+  weaponModal.classList.remove('is-hidden')
+}
+
+const selectWeapon = (index: number) => {
+  state.weaponIndex = index
+  state.lastWeaponName = WEAPONS[index].name
+  state.weaponNoticeTimer = 4
+  state.waveIndex += 1
+  state.waveTime = 0
+  state.waveKills = 0
+  state.waveChains = 0
+  state.spawnAcc = 0
+  state.enemies = []
+  state.paused = false
+  weaponModal.classList.add('is-hidden')
+}
 
 const loop = (now: number) => {
   const dt = Math.min(0.05, (now - last) / 1000)
