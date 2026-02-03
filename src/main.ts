@@ -25,8 +25,14 @@ const MAX_ENEMIES = 180
 const SPAWN_PER_SECOND = 6
 const ENEMY_SPEED = 22
 const PLAYER_SPEED = 140
+const PLAYER_RADIUS = 10
+const PLAYER_MAX_HP = 100
+const PLAYER_START_LIVES = 3
 const ATTACK_INTERVAL = 0.32
 const BASE_DAMAGE = 8
+const ENEMY_CONTACT_DAMAGE = 18
+const DAMAGE_COOLDOWN = 0.7
+const RESPAWN_GRACE = 1.8
 const CHAIN_RADIUS = 80
 const CHAIN_SPREAD = 2
 const CHAIN_FALLOFF = 0.6
@@ -52,9 +58,14 @@ const state = {
   enemyId: 0,
   attackTimer: 0,
   chainPulse: 0,
+  gameOver: false,
   player: {
     pos: { x: 0, y: 0 },
     target: { x: 0, y: 0 },
+    hp: PLAYER_MAX_HP,
+    maxHp: PLAYER_MAX_HP,
+    lives: PLAYER_START_LIVES,
+    invulnerable: 0,
   },
   input: {
     active: false,
@@ -183,6 +194,7 @@ const attackNearest = () => {
 }
 
 const updatePlayer = (dt: number) => {
+  if (state.gameOver) return
   const direction = {
     x: state.player.target.x - state.player.pos.x,
     y: state.player.target.y - state.player.pos.y,
@@ -195,7 +207,24 @@ const updatePlayer = (dt: number) => {
   state.player.pos.y += direction.y * factor
 }
 
+const handlePlayerDamage = (damage: number) => {
+  if (state.player.invulnerable > 0 || state.gameOver) return
+  state.player.hp = Math.max(0, state.player.hp - damage)
+  state.player.invulnerable = DAMAGE_COOLDOWN
+  if (state.player.hp <= 0) {
+    state.player.lives = Math.max(0, state.player.lives - 1)
+    if (state.player.lives === 0) {
+      state.gameOver = true
+      return
+    }
+    state.player.hp = state.player.maxHp
+    state.player.invulnerable = RESPAWN_GRACE
+    state.enemies = []
+  }
+}
+
 const updateEnemies = (dt: number) => {
+  if (state.gameOver) return
   for (const enemy of state.enemies) {
     if (!enemy.alive) continue
     const direction = {
@@ -208,6 +237,14 @@ const updateEnemies = (dt: number) => {
     enemy.vel.y = (direction.y / dist) * speed
     enemy.pos.x += enemy.vel.x * dt
     enemy.pos.y += enemy.vel.y * dt
+
+    const contactDist = Math.hypot(
+      enemy.pos.x - state.player.pos.x,
+      enemy.pos.y - state.player.pos.y,
+    )
+    if (contactDist <= enemy.radius + PLAYER_RADIUS + 2) {
+      handlePlayerDamage(ENEMY_CONTACT_DAMAGE)
+    }
   }
 }
 
@@ -230,6 +267,10 @@ const updateWave = (dt: number) => {
 
 const update = (dt: number) => {
   state.time += dt
+  if (state.gameOver) {
+    state.player.invulnerable = Math.max(0, state.player.invulnerable - dt)
+    return
+  }
   updateWave(dt)
   updatePlayer(dt)
   updateEnemies(dt)
@@ -246,6 +287,7 @@ const update = (dt: number) => {
   if (Math.random() < SPAWN_PER_SECOND * dt - spawnCount) spawnEnemy()
 
   state.chainPulse = Math.max(0, state.chainPulse - dt * 0.7)
+  state.player.invulnerable = Math.max(0, state.player.invulnerable - dt)
   removeDead()
 }
 
@@ -272,9 +314,16 @@ const drawArena = () => {
 }
 
 const drawPlayer = () => {
-  ctx.fillStyle = '#8ef6ff'
+  const blink = state.player.invulnerable > 0 && Math.floor(state.time * 10) % 2
+  ctx.fillStyle = blink ? 'rgba(142, 246, 255, 0.4)' : '#8ef6ff'
   ctx.beginPath()
-  ctx.arc(state.player.pos.x, state.player.pos.y, 10, 0, Math.PI * 2)
+  ctx.arc(
+    state.player.pos.x,
+    state.player.pos.y,
+    PLAYER_RADIUS,
+    0,
+    Math.PI * 2,
+  )
   ctx.fill()
   ctx.strokeStyle = 'rgba(142, 246, 255, 0.4)'
   ctx.lineWidth = 2
@@ -322,14 +371,29 @@ const drawHud = () => {
   ctx.fillText(`蒸発 ${state.waveKills}`, 16, 64)
   ctx.fillText(`CHAIN ${state.waveChains}`, 16, 84)
 
+  const hpBarWidth = 140
+  const hpBarHeight = 8
+  const hpRatio = clamp(state.player.hp / state.player.maxHp, 0, 1)
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.2)'
+  ctx.fillRect(16, 96, hpBarWidth, hpBarHeight)
+  ctx.fillStyle = '#8ef6ff'
+  ctx.fillRect(16, 96, hpBarWidth * hpRatio, hpBarHeight)
+  ctx.fillStyle = '#f0f3ff'
+  ctx.fillText(
+    `HP ${Math.ceil(state.player.hp)} / ${state.player.maxHp}`,
+    16,
+    122,
+  )
+  ctx.fillText(`LIFE ${state.player.lives}`, 16, 142)
+
   if (state.lastWave) {
     ctx.fillStyle = 'rgba(30, 34, 48, 0.7)'
-    ctx.fillRect(16, 96, 210, 78)
+    ctx.fillRect(16, 154, 210, 78)
     ctx.fillStyle = '#f0f3ff'
-    ctx.fillText(`前回W${state.lastWave.index}`, 24, 118)
-    ctx.fillText(`蒸発 ${state.lastWave.kills}`, 24, 138)
-    ctx.fillText(`CHAIN ${state.lastWave.chains}`, 24, 158)
-    ctx.fillText(`KPS ${state.lastWave.dps.toFixed(1)}`, 24, 178)
+    ctx.fillText(`前回W${state.lastWave.index}`, 24, 176)
+    ctx.fillText(`蒸発 ${state.lastWave.kills}`, 24, 196)
+    ctx.fillText(`CHAIN ${state.lastWave.chains}`, 24, 216)
+    ctx.fillText(`KPS ${state.lastWave.dps.toFixed(1)}`, 24, 236)
   }
 
   if (DEBUG) {
@@ -340,6 +404,17 @@ const drawHud = () => {
   ctx.fillStyle = '#cdd1ff'
   ctx.textAlign = 'right'
   ctx.fillText('タップ/ドラッグで移動', canvas.width - 16, 24)
+  if (state.gameOver) {
+    ctx.textAlign = 'center'
+    ctx.fillStyle = 'rgba(12, 13, 18, 0.7)'
+    ctx.fillRect(0, canvas.height / 2 - 80, canvas.width, 160)
+    ctx.fillStyle = '#ffb3b3'
+    ctx.font = '32px sans-serif'
+    ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 10)
+    ctx.fillStyle = '#e6e7ff'
+    ctx.font = '16px sans-serif'
+    ctx.fillText('再起動でリトライ', canvas.width / 2, canvas.height / 2 + 24)
+  }
 }
 
 const draw = () => {
