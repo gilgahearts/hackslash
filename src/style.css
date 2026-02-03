@@ -1,113 +1,29 @@
-:root {
-  font-family: 'Segoe UI', system-ui, sans-serif;
-  color: #e6e7ff;
-  background-color: #0c0d12;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
+:root{
+  --bg:#0c0d12;
+  --panel:#141827;
+  --text:#e6e7ff;
+  --muted:#b7bbff;
+  --line:#2a2f46;
 }
-
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  background: #0c0d12;
-  overflow: hidden;
-  touch-action: none;
-}
-
-#app {
-  width: 100vw;
-  height: 100vh;
-}
-
-#game {
-  width: 100%;
-  height: 100%;
-  display: block;
-  background: #0c0d12;
-}
-
-.game-root {
-  position: relative;
-  width: 100%;
-  height: 100%;
-}
-
-.weapon-modal {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(10, 12, 20, 0.75);
-  backdrop-filter: blur(4px);
-}
-
-.weapon-modal.is-hidden {
-  display: none;
-}
-
-.weapon-modal__content {
-  width: min(520px, 92vw);
-  background: rgba(18, 22, 35, 0.95);
-  border: 1px solid rgba(120, 140, 255, 0.35);
-  border-radius: 16px;
-  padding: 20px 22px;
-  box-shadow: 0 20px 45px rgba(8, 10, 16, 0.6);
-}
-
-.weapon-modal__subtitle {
-  margin: 0 0 4px;
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: #9ca7ff;
-}
-
-.weapon-modal__title {
-  margin: 0 0 16px;
-  font-size: 20px;
-  color: #f0f3ff;
-}
-
-.weapon-modal__options {
-  display: grid;
-  gap: 12px;
-}
-
-.weapon-modal__button {
-  border: 1px solid rgba(120, 140, 255, 0.3);
-  border-radius: 12px;
-  background: rgba(20, 24, 40, 0.9);
-  color: inherit;
-  text-align: left;
-  padding: 12px 14px;
-  cursor: pointer;
-  transition: border-color 0.2s ease, transform 0.2s ease,
-    background 0.2s ease;
-}
-
-.weapon-modal__button:hover {
-  border-color: rgba(150, 180, 255, 0.8);
-  transform: translateY(-1px);
-  background: rgba(28, 34, 54, 0.95);
-}
-
-.weapon-modal__name {
-  font-weight: 600;
-  margin-bottom: 4px;
-  color: #f4f6ff;
-}
-
-.weapon-modal__desc {
-  font-size: 13px;
-  color: #b8c0ff;
-  margin-bottom: 6px;
-}
-
-.weapon-modal__stats {
-  font-size: 12px;
-  color: #9aa3e8;
-}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,"Noto Sans JP",sans-serif;}
+.wrap{max-width:900px;margin:0 auto;padding:12px;display:flex;flex-direction:column;gap:12px;}
+.header{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+@media (max-width:720px){.header{grid-template-columns:1fr;}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;}
+.h{font-weight:700;margin-bottom:8px}
+.small{font-size:12px;color:var(--muted)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+button{width:100%;padding:14px 12px;margin-top:8px;border-radius:14px;border:1px solid var(--line);background:#1b2033;color:var(--text);font-size:16px}
+button:active{transform:scale(0.99)}
+.tip{margin-top:10px;color:var(--muted);font-size:12px}
+.log{background:#0b0e18;border:1px solid var(--line);border-radius:14px;padding:10px;min-height:45vh;overflow:auto}
+.log > div{padding:6px 0;border-bottom:1px dashed rgba(255,255,255,0.06)}
+.item{opacity:0.9}
+.tag{font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line)}
+.tag.common{color:#cdd1ff}
+.tag.rare{color:#9ff}
+.tag.rule{color:#ffe6a3}
+.item.common{color:#cdd1ff}
+.item.rare{color:#9ff}
+.item.rule{color:#ffe6a3}

@@ -1,576 +1,525 @@
-import './style.css'
+import "./style.css";
 
-type Vec2 = { x: number; y: number }
+type Rarity = "common" | "rare" | "rule";
+
+type Mod =
+  | { kind: "overkill_chain"; spread: number; falloff: number } // 余剰ダメージが連鎖
+  | { kind: "crit_add_chain"; bonus: number } // クリ時に連鎖回数+X（気持ちよさ）
+  | { kind: "heal_to_barrier"; ratio: number } // 回復がバリア化
+  | { kind: "self_poison_on_hit"; dmg: number } // デメリット：攻撃のたび自傷
+  | { kind: "execute"; threshold: number }; // 敵HPが一定以下なら即死
+
+type Item = {
+  name: string;
+  rarity: Rarity;
+  power: number; // 共通の“強さ”指標（雑でOK）
+  mods: Mod[];
+  note?: string;
+};
+
+type Player = {
+  hp: number;
+  maxHp: number;
+  atk: number;
+  crit: number; // 0..1
+  barrier: number;
+  regen: number; // tickごと回復
+  items: Item[];
+};
 
 type Enemy = {
-  id: number
-  pos: Vec2
-  vel: Vec2
-  hp: number
-  maxHp: number
-  radius: number
-  alive: boolean
-}
+  name: string;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  tags: ("swarm" | "armored" | "splitter")[];
+};
 
-type WaveStats = {
-  index: number
-  kills: number
-  chains: number
-  dps: number
-}
+type Scene = "explore" | "fight" | "loot" | "gameover";
 
-type Weapon = {
-  name: string
-  description: string
-  damage: number
-  interval: number
-  chainRadius: number
-  chainSpread: number
-  chainFalloff: number
-}
+const TICK = 0.5; // 自動進行の刻み（秒）
+const LOG_LIMIT = 120;
 
-const DEBUG = false
-const WAVE_DURATION = 30
-const MAX_ENEMIES = 180
-const SPAWN_PER_SECOND = 6
-const ENEMY_SPEED = 22
-const PLAYER_SPEED = 140
-const PLAYER_MAX_HP = 120
-const PLAYER_START_LIVES = 3
-const PLAYER_RADIUS = 16
-const ENEMY_CONTACT_DAMAGE = 12
-const DAMAGE_COOLDOWN = 0.7
-const RESPAWN_GRACE = 2.5
-
-const WEAPONS: Weapon[] = [
-  {
-    name: 'スパークブレード',
-    description: '軽量な近接ブレード。素早く切り裂く。',
-    damage: 8,
-    interval: 0.32,
-    chainRadius: 80,
-    chainSpread: 2,
-    chainFalloff: 0.6,
-  },
-  {
-    name: 'トリプルノヴァ',
-    description: '光弾が弧を描き、連鎖範囲が拡大。',
-    damage: 10,
-    interval: 0.28,
-    chainRadius: 100,
-    chainSpread: 2,
-    chainFalloff: 0.65,
-  },
-  {
-    name: 'バーストランス',
-    description: '一撃が重く、連鎖回数が増える。',
-    damage: 13,
-    interval: 0.36,
-    chainRadius: 90,
-    chainSpread: 3,
-    chainFalloff: 0.7,
-  },
-  {
-    name: 'レイヴンボルト',
-    description: '高出力の電撃で蒸発を加速。',
-    damage: 16,
-    interval: 0.3,
-    chainRadius: 120,
-    chainSpread: 3,
-    chainFalloff: 0.75,
-  },
-]
-
-const app = document.querySelector<HTMLDivElement>('#app')
-if (!app) throw new Error('app element not found')
+const app = document.querySelector<HTMLDivElement>("#app");
+if (!app) throw new Error("#app not found");
 
 app.innerHTML = `
-  <div class="game-root">
-    <canvas id="game" aria-label="hacks and slash prototype"></canvas>
-    <div id="weapon-modal" class="weapon-modal is-hidden" role="dialog" aria-modal="true">
-      <div class="weapon-modal__content">
-        <p class="weapon-modal__subtitle">WAVE終了</p>
-        <h2 id="weapon-title" class="weapon-modal__title">武器を選択</h2>
-        <div id="weapon-options" class="weapon-modal__options"></div>
-      </div>
+  <div class="wrap">
+    <div class="header">
+      <div id="stats" class="panel"></div>
+      <div id="actions" class="panel"></div>
     </div>
+    <div id="log" class="log" aria-live="polite"></div>
   </div>
-`
+`;
 
-const canvas = document.querySelector<HTMLCanvasElement>('#game')
-if (!canvas) throw new Error('canvas element not found')
-const ctx = canvas.getContext('2d')
-if (!ctx) throw new Error('2d context not found')
-
-const weaponModal = document.querySelector<HTMLDivElement>('#weapon-modal')
-const weaponOptions = document.querySelector<HTMLDivElement>('#weapon-options')
-if (!weaponModal || !weaponOptions) {
-  throw new Error('weapon modal element not found')
-}
+const statsEl = document.querySelector<HTMLDivElement>("#stats")!;
+const actionsEl = document.querySelector<HTMLDivElement>("#actions")!;
+const logEl = document.querySelector<HTMLDivElement>("#log")!;
 
 const state = {
-  time: 0,
-  waveTime: 0,
-  waveIndex: 1,
-  waveKills: 0,
-  waveChains: 0,
-  lastWave: null as WaveStats | null,
-  enemies: [] as Enemy[],
-  enemyId: 0,
-  attackTimer: 0,
-  chainPulse: 0,
-  weaponIndex: 0,
-  weaponChoices: [] as number[],
-  weaponNoticeTimer: 0,
-  lastWeaponName: '',
-  spawnAcc: 0,
-  paused: false,
-  gameOver: false,
+  scene: "explore" as Scene,
+  floor: 1,
+  room: 1,
+  wave: 1,
+  // 戦闘
+  enemy: null as Enemy | null,
+  tickAcc: 0,
+  auto: true, // fight中は自動進行がデフォ
+  // 戦利品
+  loot: [] as Item[],
+  // 指標
+  lastKPS: 0,
+  lastChains: 0,
+  chainsThisFight: 0,
+  killsThisRoom: 0,
+  // プレイヤー
   player: {
-    pos: { x: 0, y: 0 },
-    target: { x: 0, y: 0 },
-    hp: PLAYER_MAX_HP,
-    maxHp: PLAYER_MAX_HP,
-    lives: PLAYER_START_LIVES,
-    invulnerable: 0,
-  },
-  input: {
-    active: false,
-  },
-}
+    hp: 80,
+    maxHp: 80,
+    atk: 10,
+    crit: 0.12,
+    barrier: 0,
+    regen: 0,
+    items: [] as Item[],
+  } satisfies Player,
+};
 
-const resize = () => {
-  const { innerWidth, innerHeight, devicePixelRatio } = window
-  canvas.width = Math.floor(innerWidth * devicePixelRatio)
-  canvas.height = Math.floor(innerHeight * devicePixelRatio)
-  canvas.style.width = `${innerWidth}px`
-  canvas.style.height = `${innerHeight}px`
-  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0)
-}
-
-resize()
-window.addEventListener('resize', resize)
-
-const setTarget = (clientX: number, clientY: number) => {
-  const rect = canvas.getBoundingClientRect()
-  const x = clientX - rect.left
-  const y = clientY - rect.top
-  state.player.target = { x, y }
-}
-
-canvas.addEventListener('pointerdown', (event) => {
-  state.input.active = true
-  setTarget(event.clientX, event.clientY)
-})
-
-canvas.addEventListener('pointermove', (event) => {
-  if (!state.input.active) return
-  setTarget(event.clientX, event.clientY)
-})
-
-canvas.addEventListener('pointerup', () => {
-  state.input.active = false
-})
-
-canvas.addEventListener('pointerleave', () => {
-  state.input.active = false
-})
-
-const rand = (min: number, max: number) => min + Math.random() * (max - min)
-const clamp = (value: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, value))
-const length = (v: Vec2) => Math.hypot(v.x, v.y)
-const shuffle = <T,>(items: T[]) => {
-  const array = [...items]
-  for (let i = array.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[array[i], array[j]] = [array[j], array[i]]
-  }
-  return array
-}
-
-const spawnEnemy = () => {
-  if (state.enemies.length >= MAX_ENEMIES) return
-  const angle = rand(0, Math.PI * 2)
-  const distance = rand(220, 360)
-  const pos = {
-    x: state.player.pos.x + Math.cos(angle) * distance,
-    y: state.player.pos.y + Math.sin(angle) * distance,
-  }
-  const hp = rand(8, 18)
-  state.enemies.push({
-    id: state.enemyId++,
-    pos,
-    vel: { x: 0, y: 0 },
-    hp,
-    maxHp: hp,
-    radius: rand(6, 11),
-    alive: true,
-  })
-}
-
-const removeDead = () => {
-  state.enemies = state.enemies.filter((enemy) => enemy.alive)
-}
-
-const killEnemy = (enemy: Enemy, overkill: number) => {
-  if (!enemy.alive) return
-  enemy.alive = false
-  state.waveKills += 1
-  if (overkill > 0) {
-    triggerChain(enemy.pos, overkill, 0)
+function pushLog(line: string) {
+  const div = document.createElement("div");
+  div.textContent = line;
+  logEl.prepend(div);
+  while (logEl.childElementCount > LOG_LIMIT) {
+    logEl.removeChild(logEl.lastElementChild!);
   }
 }
 
-const triggerChain = (origin: Vec2, power: number, depth: number) => {
-  const weapon = WEAPONS[state.weaponIndex]
-  if (power <= 0 || depth > weapon.chainSpread) return
-  state.waveChains += 1
-  state.chainPulse = Math.min(1, state.chainPulse + 0.25)
-  const candidates = state.enemies
-    .filter((enemy) => enemy.alive)
-    .map((enemy) => ({
-      enemy,
-      dist: Math.hypot(enemy.pos.x - origin.x, enemy.pos.y - origin.y),
-    }))
-    .filter((entry) => entry.dist <= weapon.chainRadius)
-    .sort((a, b) => a.dist - b.dist)
-    .slice(0, 4)
+function clamp(n: number, a: number, b: number) {
+  return Math.min(b, Math.max(a, n));
+}
 
-  for (const { enemy } of candidates) {
-    const damage = power * rand(0.5, 0.9)
-    enemy.hp -= damage
-    if (enemy.hp <= 0) {
-      killEnemy(enemy, Math.max(0, damage + enemy.hp) * weapon.chainFalloff)
+function rng(min: number, max: number) {
+  return min + Math.random() * (max - min);
+}
+
+function sumMods<T extends Mod["kind"]>(
+  kind: T,
+  pick: (m: Extract<Mod, { kind: T }>) => number,
+) {
+  return state.player.items
+    .flatMap((it) => it.mods)
+    .filter((m): m is Extract<Mod, { kind: T }> => m.kind === kind)
+    .reduce((a, m) => a + pick(m), 0);
+}
+
+function hasMod<K extends Mod["kind"]>(kind: K) {
+  return state.player.items.some((it) => it.mods.some((m) => m.kind === kind));
+}
+
+function render() {
+  const p = state.player;
+  const hpRatio = clamp(p.hp / p.maxHp, 0, 1);
+  const bar = Math.floor(hpRatio * 18);
+  const hpBar = "█".repeat(bar) + "░".repeat(18 - bar);
+
+  statsEl.innerHTML = `
+    <div class="h">F${state.floor} / ROOM ${state.room} / W${state.wave}</div>
+    <div class="mono">HP ${hpBar} ${Math.ceil(p.hp)}/${p.maxHp}${p.barrier > 0 ? ` +B${Math.ceil(p.barrier)}` : ""}</div>
+    <div>ATK ${p.atk} / CRIT ${(p.crit * 100).toFixed(0)}% / REGEN ${p.regen.toFixed(1)}/tick</div>
+    <div>ITEMS ${p.items.length}（RULE ${p.items.filter(i=>i.rarity==="rule").length}）</div>
+    <hr/>
+    <div class="small">
+      ${p.items.slice(0, 8).map(it => `<div class="item ${it.rarity}">• ${it.name}</div>`).join("")}
+      ${p.items.length > 8 ? `<div>…</div>` : ``}
+    </div>
+  `;
+
+  if (state.scene === "explore") {
+    actionsEl.innerHTML = `
+      <div class="h">次の部屋</div>
+      <button data-act="fight">敵の群れ</button>
+      <button data-act="chest">宝箱</button>
+      <button data-act="rest">休息</button>
+      <button data-act="shop">商人（簡易）</button>
+      <div class="tip">戦闘は自動で進行。必要なら停止もできます。</div>
+    `;
+  }
+
+  if (state.scene === "fight") {
+    const e = state.enemy!;
+    actionsEl.innerHTML = `
+      <div class="h">戦闘</div>
+      <div>${e.name} HP ${Math.ceil(e.hp)}/${e.maxHp} ${e.tags.length ? `(${e.tags.join(",")})` : ""}</div>
+      <div class="small">Chains: ${state.chainsThisFight}</div>
+      <div class="row">
+        <button data-act="toggle-auto">${state.auto ? "自動：ON" : "自動：OFF"}</button>
+        <button data-act="tick">+1 tick</button>
+      </div>
+      <button data-act="escape">撤退（HP半減）</button>
+    `;
+  }
+
+  if (state.scene === "loot") {
+    actionsEl.innerHTML = `
+      <div class="h">戦利品（1つ選ぶ）</div>
+      ${state.loot
+        .map(
+          (it, i) => `
+          <button data-act="pick" data-i="${i}">
+            <div class="row">
+              <b>${it.name}</b>
+              <span class="tag ${it.rarity}">${it.rarity}</span>
+            </div>
+            <div class="small">power ${it.power} / mods ${it.mods.length}${it.note ? ` / ${it.note}` : ""}</div>
+          </button>
+        `,
+        )
+        .join("")}
+      <button data-act="skip">スキップ</button>
+    `;
+  }
+
+  if (state.scene === "gameover") {
+    actionsEl.innerHTML = `
+      <div class="h">GAME OVER</div>
+      <button data-act="restart">最初から</button>
+    `;
+  }
+}
+
+function enemyTemplate(): Enemy {
+  // ルームが進むほど硬く・痛く
+  const baseHp = 28 + state.floor * 10 + state.wave * 6;
+  const baseAtk = 7 + state.floor * 2 + Math.floor(state.wave * 0.7);
+  const roll = Math.random();
+
+  if (roll < 0.25) {
+    // swarm：柔いがKPS稼ぎ
+    return {
+      name: `群れ`,
+      hp: Math.floor(baseHp * 0.75),
+      maxHp: Math.floor(baseHp * 0.75),
+      atk: Math.floor(baseAtk * 0.8),
+      tags: ["swarm"],
+    };
+  }
+  if (roll < 0.45) {
+    // armored：硬い（ビルド要求）
+    return {
+      name: `装甲兵`,
+      hp: Math.floor(baseHp * 1.25),
+      maxHp: Math.floor(baseHp * 1.25),
+      atk: Math.floor(baseAtk * 1.0),
+      tags: ["armored"],
+    };
+  }
+  if (roll < 0.55) {
+    // splitter：倒すと追加戦闘（テキストでも分裂感）
+    return {
+      name: `分裂体`,
+      hp: Math.floor(baseHp * 0.95),
+      maxHp: Math.floor(baseHp * 0.95),
+      atk: Math.floor(baseAtk * 0.9),
+      tags: ["splitter"],
+    };
+  }
+  return { name: `敵の一団`, hp: baseHp, maxHp: baseHp, atk: baseAtk, tags: [] };
+}
+
+function startFight() {
+  state.scene = "fight";
+  state.enemy = enemyTemplate();
+  state.tickAcc = 0;
+  state.auto = true;
+  state.chainsThisFight = 0;
+  pushLog(`敵が現れた：${state.enemy.name}`);
+}
+
+function rollLoot(): Item[] {
+  // 3択：たまにRULE確定枠
+  const forceRule = Math.random() < 0.18;
+  const choices: Item[] = [];
+
+  const mk = (name: string, rarity: Rarity, power: number, mods: Mod[], note?: string): Item => ({
+    name,
+    rarity,
+    power: Math.floor(power),
+    mods,
+    note,
+  });
+
+  const commonPool: (() => Item)[] = [
+    () => mk("研ぎ澄まされた刃", "common", rng(6, 10), []),
+    () => mk("軽量グリップ", "common", rng(5, 9), []),
+    () => mk("小さな護符", "common", rng(4, 8), []),
+  ];
+
+  const rarePool: (() => Item)[] = [
+    () => mk("狩人の指輪", "rare", rng(8, 12), [{ kind: "crit_add_chain", bonus: 1 }], "CRITで連鎖+1"),
+    () => mk("生命触媒", "rare", rng(7, 11), [{ kind: "heal_to_barrier", ratio: 1.0 }], "休息がバリア化"),
+    () => mk("処刑者の刻印", "rare", rng(9, 13), [{ kind: "execute", threshold: 0.18 }], "HP18%以下を即死"),
+    () => mk("禁忌の契約", "rare", rng(12, 16), [{ kind: "self_poison_on_hit", dmg: 2 }], "攻撃のたび自傷"),
+  ];
+
+  const rulePool: (() => Item)[] = [
+    () => mk("【ルール】余剰ダメージが伝播", "rule", rng(10, 14), [{ kind: "overkill_chain", spread: 2, falloff: 0.7 }], "オーバーキルが連鎖"),
+    () => mk("【ルール】伝播が1回増える", "rule", rng(9, 13), [{ kind: "overkill_chain", spread: 3, falloff: 0.62 }], "連鎖深度+"),
+  ];
+
+  while (choices.length < 3) {
+    const r = Math.random();
+    if (r < 0.55) choices.push(commonPool[(Math.random() * commonPool.length) | 0]());
+    else choices.push(rarePool[(Math.random() * rarePool.length) | 0]());
+  }
+
+  if (forceRule) choices[0] = rulePool[(Math.random() * rulePool.length) | 0]();
+  return choices;
+}
+
+function applyItem(item: Item) {
+  const p = state.player;
+
+  // 数値は小さめに、modsが主役
+  p.atk += Math.floor(item.power * 0.6);
+  p.maxHp += item.rarity === "common" ? 0 : item.rarity === "rare" ? 4 : 2;
+  p.hp = Math.min(p.maxHp, p.hp + (item.rarity === "rare" ? 6 : 0));
+  p.crit = clamp(p.crit + (item.rarity === "common" ? 0.01 : 0.02), 0, 0.65);
+
+  // regen：commonでちょい伸びる
+  if (item.rarity === "common" && Math.random() < 0.33) p.regen += 0.3;
+
+  p.items.push(item);
+  pushLog(`装備：${item.name}`);
+}
+
+function rest() {
+  const p = state.player;
+  const heal = Math.min(p.maxHp - p.hp, 16 + state.floor * 2);
+  p.hp += heal;
+  const ratio = sumMods("heal_to_barrier", (m) => m.ratio);
+  if (ratio > 0) p.barrier += heal * ratio;
+  pushLog(`休息：+${heal}${ratio > 0 ? "（バリア生成）" : ""}`);
+}
+
+function shop() {
+  // “商人”は簡易：HP回復か、レア抽選
+  state.scene = "loot";
+  const a: Item = { name: "商人の手当", rarity: "common", power: 0, mods: [], note: "HPを25回復" };
+  const b: Item = { name: "商人のレア箱", rarity: "rare", power: 12, mods: [{ kind: "crit_add_chain", bonus: 1 }], note: "CRITで連鎖+1" };
+  const c: Item = { name: "怪しい巻物", rarity: "rare", power: 14, mods: [{ kind: "self_poison_on_hit", dmg: 3 }], note: "強いが自傷" };
+  state.loot = [a, b, c];
+  pushLog("商人：取引だ。");
+}
+
+function openChest() {
+  state.scene = "loot";
+  state.loot = rollLoot();
+  pushLog("宝箱を開けた！");
+}
+
+function escapeFight() {
+  const p = state.player;
+  p.hp = Math.max(1, Math.floor(p.hp * 0.5));
+  state.scene = "explore";
+  state.enemy = null;
+  pushLog("撤退した（HP半減）");
+}
+
+function playerAttack(): { dmg: number; overkill: number; crit: boolean; executed: boolean } {
+  const p = state.player;
+  const e = state.enemy!;
+  const crit = Math.random() < p.crit;
+  const chainBonus = sumMods("crit_add_chain", (m) => m.bonus);
+  const base = p.atk + (crit ? 5 + chainBonus : 0);
+
+  // execute
+  const threshold = sumMods("execute", (m) => m.threshold);
+  const executed = threshold > 0 && e.hp / e.maxHp <= threshold;
+  const dmg = executed ? e.hp + 999 : base;
+
+  e.hp -= dmg;
+  const overkill = Math.max(0, -e.hp);
+  return { dmg, overkill, crit, executed };
+}
+
+function enemyAttack(): number {
+  const p = state.player;
+  const e = state.enemy!;
+  let incoming = e.atk;
+
+  // armoredは少し貫通（テキストでも差を出す）
+  if (e.tags.includes("armored")) incoming += 2;
+
+  // barrierが先
+  if (p.barrier > 0) {
+    const used = Math.min(p.barrier, incoming);
+    p.barrier -= used;
+    incoming -= used;
+  }
+  if (incoming > 0) p.hp -= incoming;
+  return e.atk;
+}
+
+function applySelfPoisonOnHit() {
+  const dmg = sumMods("self_poison_on_hit", (m) => m.dmg);
+  if (dmg <= 0) return;
+  state.player.hp -= dmg;
+  pushLog(`反動ダメージ -${dmg}`);
+}
+
+function resolveOverkillChain(overkill: number) {
+  // 余剰ダメージ連鎖：テキストなので「追加ヒット回数」に変換する
+  const spread = sumMods("overkill_chain", (m) => m.spread);
+  const fall = sumMods("overkill_chain", (m) => 1 - m.falloff); // 表示用
+  const falloff = state.player.items
+    .flatMap((it) => it.mods)
+    .find((m): m is Extract<Mod, { kind: "overkill_chain" }> => m.kind === "overkill_chain")?.falloff;
+
+  if (spread <= 0 || overkill <= 0 || !falloff) return;
+
+  let power = overkill;
+  for (let i = 0; i < spread; i++) {
+    state.chainsThisFight += 1;
+    const extra = Math.max(1, Math.floor(power * rng(0.35, 0.6)));
+    power = Math.floor(power * falloff);
+    // “敵の群れ”なので追加ダメージは敵HPに入れる
+    state.enemy!.hp -= extra;
+    pushLog(`CHAIN! 追加ダメージ -${extra}`);
+    if (state.enemy!.hp <= 0) break;
+  }
+
+  if (fall > 0) state.lastChains = state.chainsThisFight;
+}
+
+function fightTick() {
+  const p = state.player;
+  const e = state.enemy!;
+  // regen
+  if (p.regen > 0) {
+    const heal = Math.min(p.maxHp - p.hp, p.regen);
+    if (heal > 0) p.hp += heal;
+  }
+
+  // プレイヤー攻撃
+  const { dmg, overkill, crit, executed } = playerAttack();
+  pushLog(`攻撃 ${executed ? "EXECUTE!" : crit ? "CRIT!" : ""} -${Math.floor(dmg)}`);
+  applySelfPoisonOnHit();
+
+  if (overkill > 0) resolveOverkillChain(overkill);
+
+  // 勝利
+  if (e.hp <= 0) {
+    state.killsThisRoom += 1;
+    // splitterはもう1回戦闘が発生
+    if (e.tags.includes("splitter") && Math.random() < 0.55) {
+      state.enemy = { ...enemyTemplate(), name: "分裂片", tags: ["swarm"] };
+      pushLog("分裂した！ 追加の戦闘。");
+      return;
     }
+    // 戦利品へ
+    state.scene = "loot";
+    state.loot = rollLoot();
+    state.lastKPS = state.killsThisRoom / Math.max(1, state.room);
+    state.wave += 1;
+    if (state.wave % 5 === 0) state.floor += 1;
+    pushLog("勝利！ 戦利品が落ちた。");
+    return;
+  }
+
+  // 敵の反撃
+  const raw = enemyAttack();
+  pushLog(`被弾 -${raw}`);
+
+  // 死亡
+  if (p.hp <= 0) {
+    state.scene = "gameover";
+    pushLog("倒れた……");
   }
 }
 
-const attackNearest = () => {
-  if (state.enemies.length === 0) return
-  let nearest: Enemy | null = null
-  let nearestDist = Infinity
-  for (const enemy of state.enemies) {
-    if (!enemy.alive) continue
-    const dist = Math.hypot(
-      enemy.pos.x - state.player.pos.x,
-      enemy.pos.y - state.player.pos.y,
-    )
-    if (dist < nearestDist) {
-      nearestDist = dist
-      nearest = enemy
+function update(dt: number) {
+  if (state.scene !== "fight") return;
+  if (!state.auto) return;
+
+  state.tickAcc += dt;
+  while (state.tickAcc >= TICK && state.scene === "fight" && state.auto) {
+    state.tickAcc -= TICK;
+    fightTick();
+  }
+}
+
+function restart() {
+  state.scene = "explore";
+  state.floor = 1;
+  state.room = 1;
+  state.wave = 1;
+  state.enemy = null;
+  state.loot = [];
+  state.tickAcc = 0;
+  state.auto = true;
+  state.chainsThisFight = 0;
+  state.killsThisRoom = 0;
+  state.player = { hp: 80, maxHp: 80, atk: 10, crit: 0.12, barrier: 0, regen: 0, items: [] };
+  pushLog("再開！");
+}
+
+actionsEl.addEventListener("click", (ev) => {
+  const t = ev.target as HTMLElement;
+  const btn = t.closest<HTMLButtonElement>("button[data-act]");
+  if (!btn) return;
+  const act = btn.dataset.act!;
+
+  if (state.scene === "explore") {
+    if (act === "fight") startFight();
+    if (act === "chest") openChest();
+    if (act === "rest") rest();
+    if (act === "shop") shop();
+    state.room += 1;
+    render();
+    return;
+  }
+
+  if (state.scene === "fight") {
+    if (act === "toggle-auto") state.auto = !state.auto;
+    if (act === "tick") fightTick();
+    if (act === "escape") escapeFight();
+    render();
+    return;
+  }
+
+  if (state.scene === "loot") {
+    if (act === "pick") {
+      const i = Number((btn as HTMLButtonElement).dataset.i);
+      const item = state.loot[i];
+      if (item) {
+        if (item.name === "商人の手当") {
+          const heal = Math.min(state.player.maxHp - state.player.hp, 25);
+          state.player.hp += heal;
+          pushLog(`商人の手当：+${heal}`);
+        } else {
+          applyItem(item);
+        }
+      }
+      state.scene = "explore";
     }
-  }
-  if (!nearest) return
-  const weapon = WEAPONS[state.weaponIndex]
-  const damage = weapon.damage + rand(0, 4)
-  nearest.hp -= damage
-  if (nearest.hp <= 0) {
-    killEnemy(nearest, Math.max(0, damage + nearest.hp))
-  }
-}
-
-const updatePlayer = (dt: number) => {
-  if (state.gameOver) return
-  const direction = {
-    x: state.player.target.x - state.player.pos.x,
-    y: state.player.target.y - state.player.pos.y,
-  }
-  const dist = length(direction)
-  if (dist < 1) return
-  const speed = PLAYER_SPEED * dt
-  const factor = Math.min(1, speed / dist)
-  state.player.pos.x += direction.x * factor
-  state.player.pos.y += direction.y * factor
-}
-
-const handlePlayerDamage = (damage: number) => {
-  if (state.player.invulnerable > 0 || state.gameOver) return
-  state.player.hp = Math.max(0, state.player.hp - damage)
-  state.player.invulnerable = DAMAGE_COOLDOWN
-  if (state.player.hp <= 0) {
-    state.player.lives = Math.max(0, state.player.lives - 1)
-    if (state.player.lives === 0) {
-      state.gameOver = true
-      return
-    }
-    state.player.hp = state.player.maxHp
-    state.player.invulnerable = RESPAWN_GRACE
-    state.enemies = []
-  }
-}
-
-const updateEnemies = (dt: number) => {
-  if (state.gameOver) return
-  for (const enemy of state.enemies) {
-    if (!enemy.alive) continue
-    const direction = {
-      x: state.player.pos.x - enemy.pos.x,
-      y: state.player.pos.y - enemy.pos.y,
-    }
-    const dist = length(direction) || 1
-    const speed = ENEMY_SPEED + rand(-4, 8)
-    enemy.vel.x = (direction.x / dist) * speed
-    enemy.vel.y = (direction.y / dist) * speed
-    enemy.pos.x += enemy.vel.x * dt
-    enemy.pos.y += enemy.vel.y * dt
-
-    const contactDist = Math.hypot(
-      enemy.pos.x - state.player.pos.x,
-      enemy.pos.y - state.player.pos.y,
-    )
-    if (contactDist <= enemy.radius + PLAYER_RADIUS + 2) {
-      handlePlayerDamage(ENEMY_CONTACT_DAMAGE)
-    }
-  }
-}
-
-const updateWave = (dt: number) => {
-  state.waveTime += dt
-  if (state.waveTime >= WAVE_DURATION) {
-    const dps = state.waveKills / state.waveTime
-    state.lastWave = {
-      index: state.waveIndex,
-      kills: state.waveKills,
-      chains: state.waveChains,
-      dps,
-    }
-    openWeaponSelection()
-  }
-}
-
-const update = (dt: number) => {
-  if (state.paused) return
-  state.time += dt
-  if (state.gameOver) {
-    state.player.invulnerable = Math.max(0, state.player.invulnerable - dt)
-    return
-  }
-  updateWave(dt)
-  updatePlayer(dt)
-  updateEnemies(dt)
-
-  state.attackTimer -= dt
-  if (state.attackTimer <= 0) {
-    state.attackTimer = WEAPONS[state.weaponIndex].interval
-    attackNearest()
+    if (act === "skip") state.scene = "explore";
+    render();
+    return;
   }
 
-  state.spawnAcc += SPAWN_PER_SECOND * dt
-  while (state.spawnAcc >= 1) {
-    spawnEnemy()
-    state.spawnAcc -= 1
+  if (state.scene === "gameover") {
+    if (act === "restart") restart();
+    render();
   }
+});
 
-  state.chainPulse = Math.max(0, state.chainPulse - dt * 0.7)
-  state.weaponNoticeTimer = Math.max(0, state.weaponNoticeTimer - dt)
-
-  removeDead()
+function frame(now: number) {
+  // 60fps相当でupdate
+  update(1 / 60);
+  render();
+  requestAnimationFrame(frame);
 }
 
-const drawBackground = () => {
-  ctx.fillStyle = '#0c0d12'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-}
-
-const drawArena = () => {
-  const gradient = ctx.createRadialGradient(
-    state.player.pos.x,
-    state.player.pos.y,
-    20,
-    state.player.pos.x,
-    state.player.pos.y,
-    320,
-  )
-  gradient.addColorStop(0, 'rgba(80, 115, 255, 0.15)')
-  gradient.addColorStop(1, 'rgba(80, 115, 255, 0)')
-  ctx.fillStyle = gradient
-  ctx.beginPath()
-  ctx.arc(state.player.pos.x, state.player.pos.y, 320, 0, Math.PI * 2)
-  ctx.fill()
-}
-
-const drawPlayer = () => {
-  const blink = state.player.invulnerable > 0 && Math.floor(state.time * 10) % 2
-  ctx.fillStyle = blink ? 'rgba(142, 246, 255, 0.4)' : '#8ef6ff'
-  ctx.beginPath()
-  ctx.arc(
-    state.player.pos.x,
-    state.player.pos.y,
-    PLAYER_RADIUS,
-    0,
-    Math.PI * 2,
-  )
-  ctx.fill()
-  ctx.strokeStyle = 'rgba(142, 246, 255, 0.4)'
-  ctx.lineWidth = 2
-  ctx.beginPath()
-  ctx.arc(state.player.pos.x, state.player.pos.y, 20, 0, Math.PI * 2)
-  ctx.stroke()
-}
-
-const drawEnemies = () => {
-  for (const enemy of state.enemies) {
-    if (!enemy.alive) continue
-    const healthRatio = clamp(enemy.hp / enemy.maxHp, 0, 1)
-    ctx.fillStyle = `rgba(255, 90, 90, ${0.4 + healthRatio * 0.6})`
-    ctx.beginPath()
-    ctx.arc(enemy.pos.x, enemy.pos.y, enemy.radius, 0, Math.PI * 2)
-    ctx.fill()
-  }
-}
-
-const drawChainPulse = () => {
-  if (state.chainPulse <= 0) return
-  ctx.strokeStyle = `rgba(120, 180, 255, ${state.chainPulse})`
-  ctx.lineWidth = 2
-  ctx.beginPath()
-  ctx.arc(
-    state.player.pos.x,
-    state.player.pos.y,
-    60 + state.chainPulse * 60,
-    0,
-    Math.PI * 2,
-  )
-  ctx.stroke()
-}
-
-const drawHud = () => {
-  ctx.fillStyle = '#e6e7ff'
-  ctx.font = '14px sans-serif'
-  ctx.textAlign = 'left'
-  ctx.fillText(`WAVE ${state.waveIndex}`, 16, 24)
-  ctx.fillText(
-    `TIME ${state.waveTime.toFixed(1)} / ${WAVE_DURATION}s`,
-    16,
-    44,
-  )
-  ctx.fillText(`蒸発 ${state.waveKills}`, 16, 64)
-  ctx.fillText(`CHAIN ${state.waveChains}`, 16, 84)
-
-  const hpBarWidth = 140
-  const hpBarHeight = 8
-  const hpRatio = clamp(state.player.hp / state.player.maxHp, 0, 1)
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.2)'
-  ctx.fillRect(16, 96, hpBarWidth, hpBarHeight)
-  ctx.fillStyle = '#8ef6ff'
-  ctx.fillRect(16, 96, hpBarWidth * hpRatio, hpBarHeight)
-  ctx.fillStyle = '#f0f3ff'
-  ctx.fillText(
-    `HP ${Math.ceil(state.player.hp)} / ${state.player.maxHp}`,
-    16,
-    122,
-  )
-  ctx.fillText(`LIFE ${state.player.lives}`, 16, 142)
-
-  if (state.lastWave) {
-    ctx.fillStyle = 'rgba(30, 34, 48, 0.7)'
-    ctx.fillRect(16, 154, 210, 78)
-    ctx.fillStyle = '#f0f3ff'
-    ctx.fillText(`前回W${state.lastWave.index}`, 24, 176)
-    ctx.fillText(`蒸発 ${state.lastWave.kills}`, 24, 196)
-    ctx.fillText(`CHAIN ${state.lastWave.chains}`, 24, 216)
-    ctx.fillText(`KPS ${state.lastWave.dps.toFixed(1)}`, 24, 236)
-  }
-
-  const currentWeapon = WEAPONS[state.weaponIndex]
-  ctx.fillStyle = '#f3f4ff'
-  ctx.textAlign = 'left'
-  ctx.fillText(`武器: ${currentWeapon.name}`, 16, 206)
-  ctx.fillStyle = '#b7bbff'
-  ctx.fillText(currentWeapon.description, 16, 224)
-
-  if (state.weaponNoticeTimer > 0) {
-    ctx.fillStyle = '#ffe6a3'
-    ctx.font = '16px sans-serif'
-    const noticeText = state.lastWeaponName
-      ? `新武器獲得: ${state.lastWeaponName}`
-      : '新武器はこれ以上ありません'
-    ctx.fillText(noticeText, 16, 252)
-    ctx.font = '14px sans-serif'
-  }
-
-  if (DEBUG) {
-    ctx.fillStyle = '#00ffb7'
-    ctx.fillText(`ENEMIES ${state.enemies.length}`, 16, canvas.height - 16)
-  }
-
-  ctx.fillStyle = '#cdd1ff'
-  ctx.textAlign = 'right'
-  ctx.fillText('タップ/ドラッグで移動', canvas.width - 16, 24)
-  if (state.gameOver) {
-    ctx.textAlign = 'center'
-    ctx.fillStyle = 'rgba(12, 13, 18, 0.7)'
-    ctx.fillRect(0, canvas.height / 2 - 80, canvas.width, 160)
-    ctx.fillStyle = '#ffb3b3'
-    ctx.font = '32px sans-serif'
-    ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 10)
-    ctx.fillStyle = '#e6e7ff'
-    ctx.font = '16px sans-serif'
-    ctx.fillText('再起動でリトライ', canvas.width / 2, canvas.height / 2 + 24)
-  }
-}
-
-const draw = () => {
-  drawBackground()
-  drawArena()
-  drawChainPulse()
-  drawEnemies()
-  drawPlayer()
-  drawHud()
-}
-
-let last = performance.now()
-state.player.pos = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
-state.player.target = { ...state.player.pos }
-
-const openWeaponSelection = () => {
-  state.paused = true
-  state.weaponChoices = [
-    state.weaponIndex,
-    ...shuffle(
-      WEAPONS.map((_, index) => index).filter(
-        (index) => index !== state.weaponIndex,
-      ),
-    ).slice(0, 2),
-  ]
-  weaponOptions.innerHTML = ''
-  for (const index of state.weaponChoices) {
-    const weapon = WEAPONS[index]
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = 'weapon-modal__button'
-    button.innerHTML = `
-      <div class="weapon-modal__name">${weapon.name}</div>
-      <div class="weapon-modal__desc">${weapon.description}</div>
-      <div class="weapon-modal__stats">威力 ${weapon.damage} / 連鎖 ${weapon.chainSpread}</div>
-    `
-    button.addEventListener('click', () => selectWeapon(index))
-    weaponOptions.appendChild(button)
-  }
-  weaponModal.classList.remove('is-hidden')
-}
-
-const selectWeapon = (index: number) => {
-  state.weaponIndex = index
-  state.lastWeaponName = WEAPONS[index].name
-  state.weaponNoticeTimer = 4
-  state.waveIndex += 1
-  state.waveTime = 0
-  state.waveKills = 0
-  state.waveChains = 0
-  state.spawnAcc = 0
-  state.enemies = []
-  state.paused = false
-  weaponModal.classList.add('is-hidden')
-}
-
-const loop = (now: number) => {
-  const dt = Math.min(0.05, (now - last) / 1000)
-  last = now
-  update(dt)
-  draw()
-  requestAnimationFrame(loop)
-}
-
-requestAnimationFrame(loop)
+pushLog("テキストハクスラ：自動ティック戦闘（0.5秒）");
+render();
+requestAnimationFrame(frame);
