@@ -11,6 +11,7 @@
 <label>攻撃方式 <select id="attack"><option value="auto">スタイル連動</option><option value="slash">近接：扇状斬り</option><option value="thrust">近接：直線突き</option><option value="spin">近接：全周回転</option><option value="shot">遠隔：単発弾</option><option value="triple">遠隔：3方向弾</option><option value="rapid">遠隔：連射</option></select></label>
 <label class="check"><input id="knock" type="checkbox" checked> ノックバック</label>
 <label>敵数 <select id="count"><option>5</option><option selected>8</option><option>12</option><option>16</option></select></label>
+<label>敵AI <select id="enemyAI"><option value="mixed" selected>ミックス</option><option value="chase">全員：追跡</option><option value="warp">全員：ワープ</option><option value="charger">全員：突進</option><option value="kiter">全員：引き撃ち移動</option><option value="orbit">全員：周回</option><option value="ambush">全員：待ち伏せ</option></select></label>
 <label>速度 <select id="speed"><option value=".8">ゆっくり</option><option value="1" selected>標準</option><option value="1.25">速い</option></select></label>
 </div>
 <div class="bar"><button id="pause">一時停止</button><button id="reset">配置リセット</button><button id="resetStats">戦績リセット</button></div>
@@ -23,7 +24,7 @@
 <div class="stat"><b>命中数</b><span id="sHits">0</span></div>
 <div class="stat"><b>生存敵</b><span id="sAlive">0</span></div>
 </div>
-<div class="panel"><b>試すポイント</b><p id="description">近接は敵集団へ突進して扇状斬り。ノックバックをON/OFFして、敵を押し広げながら戦えるか比較します。</p><p class="small">敵は主人公へ接近します。近接攻撃は射程・角度、遠隔攻撃は弾速・命中判定を持ちます。撃破された敵は一定時間後に再出現します。</p></div>
+<div class="panel"><b>試すポイント</b><p id="description">近接は敵集団へ突進して扇状斬り。ノックバックをON/OFFして、敵を押し広げながら戦えるか比較します。</p><p class="small">敵AI：追跡＝直進接近／ワープ＝予兆後に位置転移／突進＝溜めて高速突撃／引き撃ち＝距離を保って後退／周回＝円軌道で翻弄／待ち伏せ＝距離を保ち隙をうかがう。撃破敵は再出現します。</p></div>
 </main><script>
 (()=>{
 const c=document.querySelector('#arena'),g=c.getContext('2d'),W=900,H=600,$=id=>document.getElementById(id);
@@ -32,8 +33,11 @@ let enemies=[],projectiles=[],effects=[],style='melee',paused=false,last=0,time=
 const names={melee:'近接突撃',ranged:'遠距離ロール',mobile:'機動戦闘',anchor:'定位置迎撃'};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),len=(x,y)=>Math.hypot(x,y),norm=(x,y)=>{let d=len(x,y)||1;return{x:x/d,y:y/d}},dist=(a,b)=>len(a.x-b.x,a.y-b.y);
 const angleDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
-function spawnEnemy(e){let a=Math.random()*Math.PI*2,r=220+Math.random()*80;e.x=clamp(hero.x+Math.cos(a)*r,35,W-35);e.y=clamp(hero.y+Math.sin(a)*r,35,H-35);e.hp=e.maxHp=65;e.vx=e.vy=0;e.flash=0;e.dead=false}
-function reset(){enemies=[];projectiles=[];effects=[];let n=+$('count').value;for(let i=0;i<n;i++){let a=2*Math.PI*i/n+(Math.random()-.5)*.35,r=175+Math.random()*100;enemies.push({x:450+Math.cos(a)*r,y:300+Math.sin(a)*r,vx:0,vy:0,r:16,maxHp:65,hp:65,flash:0,dead:false})}Object.assign(hero,{x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420},attackCd:0,attackFlash:0});projectiles=[];effects=[];roll={active:0,cooldown:0,dx:0,dy:0,escape:0};time=0}
+const enemyKinds=['chase','warp','charger','kiter','orbit','ambush'];
+const enemyNames={chase:'追跡',warp:'ワープ',charger:'突進',kiter:'引き撃ち',orbit:'周回',ambush:'待ち伏せ'};
+function chooseEnemyKind(){let v=$('enemyAI').value;return v==='mixed'?enemyKinds[Math.floor(Math.random()*enemyKinds.length)]:v}
+function spawnEnemy(e){let a=Math.random()*Math.PI*2,r=220+Math.random()*80;e.x=clamp(hero.x+Math.cos(a)*r,35,W-35);e.y=clamp(hero.y+Math.sin(a)*r,35,H-35);e.hp=e.maxHp=65;e.vx=e.vy=0;e.flash=0;e.dead=false;e.kind=chooseEnemyKind();e.aiTime=Math.random()*1.5;e.phase='move';e.phaseTime=0;e.orbitDir=Math.random()<.5?-1:1}
+function reset(){enemies=[];projectiles=[];effects=[];let n=+$('count').value;for(let i=0;i<n;i++){let a=2*Math.PI*i/n+(Math.random()-.5)*.35,r=175+Math.random()*100;enemies.push({x:450+Math.cos(a)*r,y:300+Math.sin(a)*r,vx:0,vy:0,r:16,maxHp:65,hp:65,flash:0,dead:false,kind:chooseEnemyKind(),aiTime:Math.random()*1.5,phase:'move',phaseTime:0,orbitDir:Math.random()<.5?-1:1})}Object.assign(hero,{x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420},attackCd:0,attackFlash:0});projectiles=[];effects=[];roll={active:0,cooldown:0,dx:0,dy:0,escape:0,blocked:false};time=0}
 function nearest(){return enemies.filter(e=>!e.dead).reduce((a,e)=>!a||dist(hero,e)<dist(hero,a)?e:a,null)}
 function alive(){return enemies.filter(e=>!e.dead)}
 function effect(x,y,r,color,duration=.22){effects.push({x,y,r,color,life:duration,max:duration})}
@@ -96,8 +100,31 @@ function update(dt){
  let v=norm(desired.x,desired.y),k=1-Math.exp(-dt*(style==='ranged'&&roll.active>0?18:style==='melee'?7:3.4));hero.vx+=(v.x*max*+$('speed').value-hero.vx)*k;hero.vy+=(v.y*max*+$('speed').value-hero.vy)*k;
  if(len(hero.vx,hero.vy)>8){let a=Math.atan2(hero.vy,hero.vx),df=angleDiff(a,hero.angle);turn=Math.abs(df)}
  hero.x=clamp(hero.x+hero.vx*dt,28,W-28);hero.y=clamp(hero.y+hero.vy*dt,28,H-28);
- // Enemies pursue the hero; knockback impulses decay naturally.
- for(let e of live){let dx=hero.x-e.x,dy=hero.y-e.y,q=len(dx,dy),u=norm(dx,dy),speed=q>54?34:0,z=1-Math.exp(-dt*2.1);e.vx+=(u.x*speed-e.vx)*z;e.vy+=(u.y*speed-e.vy)*z;e.x=clamp(e.x+e.vx*dt,22,W-22);e.y=clamp(e.y+e.vy*dt,22,H-22);e.flash=Math.max(0,e.flash-dt)}
+ // Enemy movement archetypes. Telegraphs are visible before high-speed actions.
+ for(let e of live){
+  let dx=hero.x-e.x,dy=hero.y-e.y,q=len(dx,dy),toHero=norm(dx,dy),side={x:-toHero.y*e.orbitDir,y:toHero.x*e.orbitDir};
+  let wish={x:0,y:0},speed=0;
+  e.aiTime-=dt;e.phaseTime=Math.max(0,e.phaseTime-dt);
+  if(e.kind==='chase'){wish=toHero;speed=q>58?42:0}
+  else if(e.kind==='warp'){
+   if(e.aiTime<=0){e.phase='vanish';e.phaseTime=.28;e.aiTime=3.8+Math.random()*1.4;effect(e.x,e.y,24,'#bd91ff',.3)}
+   if(e.phase==='vanish'&&e.phaseTime<=0){let a=Math.random()*Math.PI*2,r=115+Math.random()*75;e.x=clamp(hero.x+Math.cos(a)*r,35,W-35);e.y=clamp(hero.y+Math.sin(a)*r,35,H-35);e.phase='arrive';e.phaseTime=.25;effect(e.x,e.y,30,'#bd91ff',.35)}
+   wish=toHero;speed=e.phase==='vanish'?0:30;
+  }
+  else if(e.kind==='charger'){
+   if(e.phase==='move'&&q<255&&e.aiTime<=0){e.phase='windup';e.phaseTime=.72;e.aiTime=3.2;effect(e.x,e.y,25,'#ffb36b',.25)}
+   if(e.phase==='windup'&&e.phaseTime<=0){e.phase='dash';e.phaseTime=.42;e.dashX=toHero.x;e.dashY=toHero.y}
+   if(e.phase==='dash'){wish={x:e.dashX,y:e.dashY};speed=390;if(e.phaseTime<=0)e.phase='recover'}
+   else if(e.phase==='recover'){speed=0;if(e.phaseTime<=0)e.phase='move'}
+   else if(e.phase==='windup'){speed=0}
+   else{wish=toHero;speed=q>210?25:0}
+  }
+  else if(e.kind==='kiter'){wish=q<175?{x:-toHero.x,y:-toHero.y}:q>235?toHero:side;speed=68}
+  else if(e.kind==='orbit'){wish={x:toHero.x*.25+side.x*.97,y:toHero.y*.25+side.y*.97};speed=q>240?100:75}
+  else if(e.kind==='ambush'){wish=q>205?toHero:q<145?{x:-toHero.x,y:-toHero.y}:{x:0,y:0};speed=34}
+  let z=1-Math.exp(-dt*(e.kind==='charger'&&e.phase==='dash'?9:2.1));e.vx+=(wish.x*speed-e.vx)*z;e.vy+=(wish.y*speed-e.vy)*z;
+  e.x=clamp(e.x+e.vx*dt,22,W-22);e.y=clamp(e.y+e.vy*dt,22,H-22);e.flash=Math.max(0,e.flash-dt);
+ }
  // Automatic attacks. Each style has a distinct preferred range.
  if(t&&hero.attackCd<=0&&!(style==='ranged'&&roll.active>0)){
   let mode=attackMode(),melee=['slash','thrust','spin'].includes(mode);
@@ -118,7 +145,7 @@ function draw(){
  if(style==='anchor'){g.beginPath();g.arc(hero.anchor.x,hero.anchor.y,70,0,7);g.strokeStyle='rgba(117,213,189,.3)';g.setLineDash([6,7]);g.stroke();g.setLineDash([])}
  if(style==='ranged'){g.beginPath();g.arc(hero.x,hero.y,205,0,7);g.strokeStyle='rgba(117,213,189,.28)';g.setLineDash([5,8]);g.stroke();g.setLineDash([])}
  if(hero.target&&!hero.target.dead){g.beginPath();g.moveTo(hero.x,hero.y);g.lineTo(hero.target.x,hero.target.y);g.strokeStyle='rgba(245,215,110,.35)';g.setLineDash([5,6]);g.stroke();g.setLineDash([])}
- for(let e of enemies){if(e.dead)continue;g.beginPath();g.arc(e.x,e.y,e.r,0,7);g.fillStyle=e.flash>0?'#fff':'#e99a59';g.fill();g.fillStyle='#542d26';g.fillRect(e.x-13,e.y-e.r-9,26,4);g.fillStyle='#8de0a8';g.fillRect(e.x-13,e.y-e.r-9,26*Math.max(0,e.hp/e.maxHp),4);if(e===hero.target){g.beginPath();g.arc(e.x,e.y,e.r+5,0,7);g.strokeStyle='#f5d76e';g.stroke()}}
+ for(let e of enemies){if(e.dead)continue;g.beginPath();g.arc(e.x,e.y,e.r,0,7);g.fillStyle=e.flash>0?'#fff':({chase:'#e99a59',warp:'#bd91ff',charger:e.phase==='windup'?'#ffdf7a':'#f07b58',kiter:'#72bce8',orbit:'#69d6c0',ambush:'#b5a6d9'}[e.kind]||'#e99a59');g.fill();if(e.kind==='warp'&&e.phase==='vanish'){g.beginPath();g.arc(e.x,e.y,e.r+8,0,7);g.strokeStyle='#bd91ff';g.stroke()}if(e.kind==='charger'&&e.phase==='windup'){g.beginPath();g.arc(e.x,e.y,e.r+7,0,7);g.strokeStyle='#ffdf7a';g.stroke()}g.fillStyle='#542d26';g.fillRect(e.x-13,e.y-e.r-9,26,4);g.fillStyle='#8de0a8';g.fillRect(e.x-13,e.y-e.r-9,26*Math.max(0,e.hp/e.maxHp),4);if(e===hero.target){g.beginPath();g.arc(e.x,e.y,e.r+5,0,7);g.strokeStyle='#f5d76e';g.stroke()}}
  for(let p of projectiles){g.beginPath();g.moveTo(p.x-p.vx*.035,p.y-p.vy*.035);g.lineTo(p.x,p.y);g.strokeStyle='#ffe28a';g.lineWidth=4;g.stroke();g.beginPath();g.arc(p.x,p.y,p.r,0,7);g.fillStyle='#fff4c2';g.fill()}
  for(let fx of effects){g.beginPath();g.arc(fx.x,fx.y,fx.r*(1+(1-fx.life/fx.max)*.25),0,7);g.strokeStyle=fx.color;g.globalAlpha=Math.max(0,fx.life/fx.max);g.lineWidth=3;g.stroke();g.globalAlpha=1}
  if(style==='ranged'&&roll.active>0){g.beginPath();g.moveTo(hero.x-roll.dx*95,hero.y-roll.dy*95);g.lineTo(hero.x+roll.dx*35,hero.y+roll.dy*35);g.strokeStyle='rgba(117,213,189,.8)';g.lineWidth=13;g.lineCap='round';g.stroke()}
@@ -126,6 +153,6 @@ function draw(){
 }
 function frame(ts){if(!last)last=ts;let dt=Math.min((ts-last)/1000,.04);last=ts;if(!paused)update(dt);draw();requestAnimationFrame(frame)}
 document.querySelectorAll('[data-style]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-style]').forEach(x=>x.classList.remove('active'));b.classList.add('active');style=b.dataset.style;hero.anchor={x:hero.x,y:hero.y}});
-$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'再開':'一時停止'};$('reset').onclick=reset;$('count').onchange=reset;$('resetStats').onclick=()=>{kills=0;hits=0};reset();requestAnimationFrame(frame);
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'再開':'一時停止'};$('reset').onclick=reset;$('count').onchange=reset;$('enemyAI').onchange=reset;$('resetStats').onclick=()=>{kills=0;hits=0};reset();requestAnimationFrame(frame);
 })();
 </script></html>
