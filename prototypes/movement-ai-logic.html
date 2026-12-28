@@ -48,14 +48,14 @@ if(mode==='slash'||mode==='thrust'||mode==='spin'){
  effect(hero.x+dir.x*range*.55,hero.y+dir.y*range*.55,range,mode==='spin'?'#c99cff':'#78dfc2',.22);attackLabel=mode==='slash'?'扇状斬り':mode==='thrust'?'直線突き':'全周回転';
 }else{
  let dirs=mode==='triple'?[-.25,0,.25]:[0],count=mode==='rapid'?2:dirs.length;
- for(let i=0;i<count;i++){let offset=mode==='rapid'?(i?-.07:0):dirs[i];let a=base+offset;projectiles.push({x:hero.x+Math.cos(a)*20,y:hero.y+Math.sin(a)*20,vx:Math.cos(a)*440,vy:Math.sin(a)*440,r:mode==='rapid'?5:7,life:1.4,damage:mode==='rapid'?12:mode==='triple'?16:25,knock:mode==='triple'?75:45})}
+ for(let i=0;i<count;i++){let offset=mode==='rapid'?(i?-.07:0):dirs[i];let a=base+offset;projectiles.push({x:hero.x+Math.cos(a)*20,y:hero.y+Math.sin(a)*20,vx:Math.cos(a)*560,vy:Math.sin(a)*560,r:mode==='rapid'?6:8,life:1.8,damage:mode==='rapid'?15:mode==='triple'?20:30,knock:mode==='triple'?85:55})}
  effect(hero.x+dir.x*25,hero.y+dir.y*25,13,'#f5d76e',.13);attackLabel=mode==='triple'?'3方向弾':mode==='rapid'?'連射':'単発弾';
 }}
 function update(dt){
  time+=dt;hero.attackCd=Math.max(0,hero.attackCd-dt);hero.attackFlash=Math.max(0,hero.attackFlash-dt);roll.cooldown=Math.max(0,roll.cooldown-dt);hero.lock=Math.max(0,hero.lock-dt);
  let live=alive();if(!hero.target||hero.target.dead){hero.target=nearest();hero.lock=.5}else if(hero.lock<=0){let n=nearest();if(n&&dist(hero,n)<dist(hero,hero.target)*.72){hero.target=n;hero.lock=.5}}
  let t=hero.target,d=t?dist(hero,t):999,away=t?norm(hero.x-t.x,hero.y-t.y):{x:0,y:0},desired={x:0,y:0},state='待機',max=100;
- if(style==='melee'){if(t){let cx=0,cy=0;live.forEach(e=>{cx+=e.x;cy+=e.y});cx/=live.length||1;cy/=live.length||1;let aim=norm(cx-hero.x,cy-hero.y);if(d>68){desired=aim;state='敵集団へ突進';max=190}else{desired=norm(t.x-hero.x,t.y-hero.y);state='密着して攻撃';max=95}}}
+ if(style==='melee'){if(t){let aim=norm(t.x-hero.x,t.y-hero.y);if(d>62){desired=aim;state='ターゲットへ突進';max=205}else{desired=aim;state='密着して攻撃';max=55}}}
  else if(style==='ranged'){
   if(roll.active>0){roll.active=Math.max(0,roll.active-dt);desired={x:roll.dx,y:roll.dy};state='ロールで突破';max=560}
   else if(t&&(d<145||(d<205&&roll.cooldown<=0&&live.filter(e=>dist(hero,e)<105).length>=3))){let cx=0,cy=0;live.forEach(e=>{cx+=e.x;cy+=e.y});cx/=live.length||1;cy/=live.length||1;let dir=norm(cx-hero.x,cy-hero.y);if(d<95)dir=norm(t.x-hero.x,t.y-hero.y);roll.dx=dir.x;roll.dy=dir.y;roll.active=.34;roll.cooldown=1.45;desired=dir;state='ロール開始';max=560}
@@ -63,7 +63,7 @@ function update(dt){
  }else if(style==='mobile'){if(t){let sign=Math.sin(time*.22)>0?1:-1,side={x:-away.y*sign,y:away.x*sign};desired={x:away.x*.25+side.x*.85,y:away.y*.25+side.y*.85};if(d>210)desired={x:-away.x,y:-away.y};state='側面へ移動'}max=112}
  else if(style==='anchor'){let h=dist(hero,hero.anchor);if(h>70){desired=norm(hero.anchor.x-hero.x,hero.anchor.y-hero.y);state='定位置へ戻る'}else if(d<125){desired=away;state='迎撃位置を維持'}else state='中央で待機';max=78}
  // 攻撃方向へ向く。近接は接近中もターゲットを向き、遠隔は射撃時に照準。
- if(t){let a=targetAngle(t),df=angleDiff(a,hero.angle);hero.angle+=df*(1-Math.exp(-dt*7))}
+ if(t){let a=targetAngle(t),df=angleDiff(a,hero.angle);hero.angle+=df*(1-Math.exp(-dt*12))}
  if(!(style==='ranged'&&roll.active>0)){let bx=hero.x<68?(68-hero.x)/68:hero.x>W-68?-(hero.x-W+68)/68:0,by=hero.y<68?(68-hero.y)/68:hero.y>H-68?-(hero.y-H+68)/68:0;desired.x+=bx*1.8;desired.y+=by*1.8}
  let v=norm(desired.x,desired.y),k=1-Math.exp(-dt*(style==='ranged'&&roll.active>0?18:3.4));hero.vx+=(v.x*max*+$('speed').value-hero.vx)*k;hero.vy+=(v.y*max*+$('speed').value-hero.vy)*k;
  if(len(hero.vx,hero.vy)>8){let a=Math.atan2(hero.vy,hero.vx),df=angleDiff(a,hero.angle);turn=Math.abs(df)}
@@ -72,11 +72,12 @@ function update(dt){
  for(let e of live){let dx=hero.x-e.x,dy=hero.y-e.y,q=len(dx,dy),u=norm(dx,dy),speed=q>54?34:0,z=1-Math.exp(-dt*2.1);e.vx+=(u.x*speed-e.vx)*z;e.vy+=(u.y*speed-e.vy)*z;e.x=clamp(e.x+e.vx*dt,22,W-22);e.y=clamp(e.y+e.vy*dt,22,H-22);e.flash=Math.max(0,e.flash-dt)}
  // Automatic attacks. Each style has a distinct preferred range.
  if(t&&hero.attackCd<=0&&!(style==='ranged'&&roll.active>0)){
-  let mode=attackMode(),melee=['slash','thrust','spin'].includes(mode),range=melee?(mode==='thrust'?112:mode==='spin'?82:88):style==='ranged'?320:250;
-  if(d<=range+20){fire();hero.attackCd=mode==='rapid'?.42:mode==='spin'?.95:melee?.72:.68;hero.attackFlash=.16}
+  let mode=attackMode(),melee=['slash','thrust','spin'].includes(mode);
+  let range=melee?(mode==='thrust'?132:mode==='spin'?102:112):style==='ranged'?380:300;
+  if(d<=range){fire();hero.attackCd=mode==='rapid'?.32:mode==='spin'?.78:melee?.58:.48;hero.attackFlash=.2}
  }
  // Projectiles
- for(let p of projectiles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;for(let e of live){if(!e.dead&&dist(p,e)<e.r+p.r){damage(e,p.damage,norm(p.vx,p.vy),p.knock);p.life=0;effect(p.x,p.y,12,'#f5d76e',.12);break}}}
+ for(let p of projectiles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;for(let e of enemies){if(!e.dead&&dist(p,e)<e.r+p.r+5){damage(e,p.damage,norm(p.vx,p.vy),p.knock);p.life=0;effect(p.x,p.y,15,'#f5d76e',.16);break}}}
  projectiles=projectiles.filter(p=>p.life>0&&p.x>0&&p.x<W&&p.y>0&&p.y<H);
  for(let fx of effects)fx.life-=dt;effects=effects.filter(x=>x.life>0);
  // Respawn keeps the arena populated for repeatable observation.
@@ -90,7 +91,7 @@ function draw(){
  if(style==='ranged'){g.beginPath();g.arc(hero.x,hero.y,205,0,7);g.strokeStyle='rgba(117,213,189,.28)';g.setLineDash([5,8]);g.stroke();g.setLineDash([])}
  if(hero.target&&!hero.target.dead){g.beginPath();g.moveTo(hero.x,hero.y);g.lineTo(hero.target.x,hero.target.y);g.strokeStyle='rgba(245,215,110,.35)';g.setLineDash([5,6]);g.stroke();g.setLineDash([])}
  for(let e of enemies){if(e.dead)continue;g.beginPath();g.arc(e.x,e.y,e.r,0,7);g.fillStyle=e.flash>0?'#fff':'#e99a59';g.fill();g.fillStyle='#542d26';g.fillRect(e.x-13,e.y-e.r-9,26,4);g.fillStyle='#8de0a8';g.fillRect(e.x-13,e.y-e.r-9,26*Math.max(0,e.hp/e.maxHp),4);if(e===hero.target){g.beginPath();g.arc(e.x,e.y,e.r+5,0,7);g.strokeStyle='#f5d76e';g.stroke()}}
- for(let p of projectiles){g.beginPath();g.arc(p.x,p.y,p.r,0,7);g.fillStyle='#ffe28a';g.fill();g.beginPath();g.arc(p.x,p.y,p.r+4,0,7);g.strokeStyle='rgba(255,226,138,.25)';g.stroke()}
+ for(let p of projectiles){g.beginPath();g.moveTo(p.x-p.vx*.035,p.y-p.vy*.035);g.lineTo(p.x,p.y);g.strokeStyle='#ffe28a';g.lineWidth=4;g.stroke();g.beginPath();g.arc(p.x,p.y,p.r,0,7);g.fillStyle='#fff4c2';g.fill()}
  for(let fx of effects){g.beginPath();g.arc(fx.x,fx.y,fx.r*(1+(1-fx.life/fx.max)*.25),0,7);g.strokeStyle=fx.color;g.globalAlpha=Math.max(0,fx.life/fx.max);g.lineWidth=3;g.stroke();g.globalAlpha=1}
  if(style==='ranged'&&roll.active>0){g.beginPath();g.moveTo(hero.x-roll.dx*95,hero.y-roll.dy*95);g.lineTo(hero.x+roll.dx*35,hero.y+roll.dy*35);g.strokeStyle='rgba(117,213,189,.8)';g.lineWidth=13;g.lineCap='round';g.stroke()}
  g.save();g.translate(hero.x,hero.y);g.rotate(hero.angle);g.beginPath();g.moveTo(22,0);g.lineTo(-13,-13);g.lineTo(-8,0);g.lineTo(-13,13);g.closePath();g.fillStyle='#78dfc2';g.fill();g.strokeStyle='#d6fff2';g.lineWidth=2;g.stroke();g.restore();
