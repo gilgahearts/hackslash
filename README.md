@@ -1,3 +1,38 @@
-# vitejs-vite-htnloret
+# 主砲ハクスラ
 
-[Edit in StackBlitz next generation editor ⚡️](https://stackblitz.com/~/github.com/gilgahearts/vitejs-vite-htnloret)
+スマートフォン向けの自動戦闘ハクスラゲームの試作リポジトリです。
+
+## 構成
+
+- `src/` — 現在のゲーム本体試作（TypeScript + Vite）
+- `public/` — UI素材・静的アセット
+- `prototypes/` — 単体で動作する検証用HTML。ゲーム本体とは独立して管理します。
+
+## 試作一覧
+
+| 試作 | 内容 |
+|---|---|
+| [移動AIロジック](prototypes/movement-ai-logic.html) | 近接突撃・遠距離維持・機動戦闘・定位置迎撃の移動挙動を比較 |
+
+## ゲーム本体の試作
+
+現在の `src/` は、テキストベースの自動戦闘、装備ドロップ、装備効果、連鎖ダメージなどを検証する初期プロトタイプです。完成版ではありません。
+
+## 開発
+
+```bash
+npm install
+npm run dev
+```
+
+ビルド確認：
+
+```bash
+npm run build
+```
+
+## 方針
+
+- ゲーム本体と検証用プロトタイプを分離する
+- 新しい挙動やUIの検証は、まず `prototypes/` に独立したHTMLとして追加する
+- 検証後、採用する仕様だけを `src/` に統合する
