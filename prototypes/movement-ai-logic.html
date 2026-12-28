@@ -1,98 +1,102 @@
 <!doctype html>
 <html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>主砲ハクスラ 移動AIロジック試作</title>
+<title>主砲ハクスラ 戦闘・移動AI試作</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#101722;color:#eaf1f8;font:14px/1.5 system-ui,sans-serif}main{max-width:920px;margin:auto;padding:14px}h1{font-size:20px}p,.hint{color:#9eb0c3}button,select{background:#25364a;color:#eaf1f8;border:1px solid #496078;border-radius:8px;padding:9px 12px;font:inherit}.bar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.active{background:#236454;border-color:#75d5bd}canvas{width:100%;height:auto;background:#0c1420;border:1px solid #34465c;border-radius:12px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:9px}.stat{background:#192535;padding:8px;border-radius:8px}.stat b{display:block;color:#9eb0c3;font-size:12px}.panel{background:#192535;border:1px solid #34465c;border-radius:10px;padding:12px;margin-top:10px}@media(max-width:560px){.stats{grid-template-columns:repeat(2,1fr)}}
+*{box-sizing:border-box}body{margin:0;background:#101722;color:#eaf1f8;font:14px/1.5 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:14px}h1{font-size:20px}p,.hint{color:#9eb0c3}button,select,input{background:#25364a;color:#eaf1f8;border:1px solid #496078;border-radius:8px;padding:8px 10px;font:inherit}button{cursor:pointer}.bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center}.active{background:#236454;border-color:#75d5bd}label{display:inline-flex;gap:6px;align-items:center}.check{padding:7px 10px;background:#192535;border-radius:8px}canvas{width:100%;height:auto;background:#0c1420;border:1px solid #34465c;border-radius:12px;display:block}.stats{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:9px}.stat{background:#192535;padding:8px;border-radius:8px;min-width:0}.stat b{display:block;color:#9eb0c3;font-size:11px}.stat span{font-variant-numeric:tabular-nums}.panel{background:#192535;border:1px solid #34465c;border-radius:10px;padding:12px;margin-top:10px}.small{font-size:12px;color:#9eb0c3}@media(max-width:650px){.stats{grid-template-columns:repeat(3,1fr)}main{padding:9px}h1{font-size:18px}}
 </style><main>
-<h1>主砲ハクスラ：移動AIロジック試作</h1>
-<p>攻撃やダメージは未実装。主人公と敵の位置関係、接近・距離維持・包囲回避など移動方針の確認用です。</p>
-<div class="bar" id="styles"><button data-style="melee" class="active">近接突撃</button><button data-style="ranged">遠距離維持</button><button data-style="mobile">機動戦闘</button><button data-style="anchor">定位置迎撃</button></div>
-<div class="bar"><button id="pause">一時停止</button><button id="reset">配置リセット</button><label>敵数 <select id="count"><option>5</option><option selected>8</option><option>12</option><option>16</option></select></label><label>速度 <select id="speed"><option value=".8">ゆっくり</option><option value="1" selected>標準</option><option value="1.25">速い</option></select></label></div>
+<h1>主砲ハクスラ：戦闘・移動AI試作</h1>
+<p>移動スタイルと攻撃方式を組み合わせ、攻撃・撃破・ノックバックが戦場に与える影響を確認する試作です。</p>
+<div class="bar" id="styles"><button data-style="melee" class="active">近接突撃</button><button data-style="ranged">遠距離ロール</button><button data-style="mobile">機動戦闘</button><button data-style="anchor">定位置迎撃</button></div>
+<div class="bar">
+<label>攻撃方式 <select id="attack"><option value="auto">スタイル連動</option><option value="slash">近接：扇状斬り</option><option value="thrust">近接：直線突き</option><option value="spin">近接：全周回転</option><option value="shot">遠隔：単発弾</option><option value="triple">遠隔：3方向弾</option><option value="rapid">遠隔：連射</option></select></label>
+<label class="check"><input id="knock" type="checkbox" checked> ノックバック</label>
+<label>敵数 <select id="count"><option>5</option><option selected>8</option><option>12</option><option>16</option></select></label>
+<label>速度 <select id="speed"><option value=".8">ゆっくり</option><option value="1" selected>標準</option><option value="1.25">速い</option></select></label>
+</div>
+<div class="bar"><button id="pause">一時停止</button><button id="reset">配置リセット</button><button id="resetStats">戦績リセット</button></div>
 <canvas id="arena" width="900" height="600"></canvas>
-<div class="stats"><div class="stat"><b>戦闘スタイル</b><span id="sStyle">近接突撃</span></div><div class="stat"><b>最寄り敵との距離</b><span id="sDistance">-</span></div><div class="stat"><b>移動状態</b><span id="sState">-</span></div><div class="stat"><b>旋回変化</b><span id="sTurn">-</span></div></div>
-<div class="panel"><b>挙動の見方</b><p id="description">近接突撃：敵の密集地点へ接近し、攻撃後も前進する想定。包囲された場合は敵の隙間を探します。</p><p class="hint">ターゲット固定・切替コスト、適正距離の幅、敵との分離、境界回避、加減速と旋回の平滑化を簡易実装しています。</p></div>
+<div class="stats">
+<div class="stat"><b>移動スタイル</b><span id="sStyle">近接突撃</span></div>
+<div class="stat"><b>攻撃状態</b><span id="sAttack">待機</span></div>
+<div class="stat"><b>最寄り敵距離</b><span id="sDistance">-</span></div>
+<div class="stat"><b>撃破数</b><span id="sKills">0</span></div>
+<div class="stat"><b>命中数</b><span id="sHits">0</span></div>
+<div class="stat"><b>生存敵</b><span id="sAlive">0</span></div>
+</div>
+<div class="panel"><b>試すポイント</b><p id="description">近接は敵集団へ突進して扇状斬り。ノックバックをON/OFFして、敵を押し広げながら戦えるか比較します。</p><p class="small">敵は主人公へ接近します。近接攻撃は射程・角度、遠隔攻撃は弾速・命中判定を持ちます。撃破された敵は一定時間後に再出現します。</p></div>
 </main><script>
-(()=>{const c=document.querySelector('#arena'),g=c.getContext('2d'),W=900,H=600,$=id=>document.getElementById(id);
-const hero={x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420}};
-let enemies=[],style='melee',paused=false,last=0,time=0,turn=0,roll={active:0,cooldown:0,dx:0,dy:0};
-const names={melee:'近接突撃',ranged:'遠距離維持',mobile:'機動戦闘',anchor:'定位置迎撃'};
-const desc={melee:'敵の密集地点へ接近し、攻撃後も前進。包囲された場合は隙間を探します。',ranged:'適正射程を保ち、近づかれたら距離を取ります。',mobile:'敵の側面を回り込み、一定のリズムで位置を変えます。',anchor:'中央付近を維持し、敵を引きつけて迎撃します。'};
+(()=>{
+const c=document.querySelector('#arena'),g=c.getContext('2d'),W=900,H=600,$=id=>document.getElementById(id);
+const hero={x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420},attackCd:0,attackFlash:0};
+let enemies=[],projectiles=[],effects=[],style='melee',paused=false,last=0,time=0,turn=0,roll={active:0,cooldown:0,dx:0,dy:0},kills=0,hits=0,attackLabel='待機';
+const names={melee:'近接突撃',ranged:'遠距離ロール',mobile:'機動戦闘',anchor:'定位置迎撃'};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),len=(x,y)=>Math.hypot(x,y),norm=(x,y)=>{let d=len(x,y)||1;return{x:x/d,y:y/d}},dist=(a,b)=>len(a.x-b.x,a.y-b.y);
-function reset(){enemies=[];let n=+$('count').value;for(let i=0;i<n;i++){let a=2*Math.PI*i/n+(Math.random()-.5)*.35,r=175+Math.random()*100;enemies.push({x:450+Math.cos(a)*r,y:300+Math.sin(a)*r,vx:0,vy:0,r:15+Math.random()*5})}Object.assign(hero,{x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420}});time=0}
-function nearest(){return enemies.reduce((a,e)=>!a||dist(hero,e)<dist(hero,a)?e:a,null)}
+const angleDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+function spawnEnemy(e){let a=Math.random()*Math.PI*2,r=220+Math.random()*80;e.x=clamp(hero.x+Math.cos(a)*r,35,W-35);e.y=clamp(hero.y+Math.sin(a)*r,35,H-35);e.hp=e.maxHp=65;e.vx=e.vy=0;e.flash=0;e.dead=false}
+function reset(){enemies=[];projectiles=[];effects=[];let n=+$('count').value;for(let i=0;i<n;i++){let a=2*Math.PI*i/n+(Math.random()-.5)*.35,r=175+Math.random()*100;enemies.push({x:450+Math.cos(a)*r,y:300+Math.sin(a)*r,vx:0,vy:0,r:16,maxHp:65,hp:65,flash:0,dead:false})}Object.assign(hero,{x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420},attackCd:0,attackFlash:0});projectiles=[];effects=[];roll={active:0,cooldown:0,dx:0,dy:0};time=0}
+function nearest(){return enemies.filter(e=>!e.dead).reduce((a,e)=>!a||dist(hero,e)<dist(hero,a)?e:a,null)}
+function alive(){return enemies.filter(e=>!e.dead)}
+function effect(x,y,r,color,duration=.22){effects.push({x,y,r,color,life:duration,max:duration})}
+function damage(e,n,dir,force=0){if(e.dead)return;e.hp-=n;e.flash=.12;hits++;if(force>0&&$('knock').checked){e.vx+=dir.x*force;e.vy+=dir.y*force;effect(e.x,e.y,14,'#f5d76e',.18)}if(e.hp<=0){e.dead=true;kills++;effect(e.x,e.y,28,'#ffcf76',.38)}}
+function targetAngle(e){return Math.atan2(e.y-hero.y,e.x-hero.x)}
+function attackMode(){let a=$('attack').value;if(a!=='auto')return a;return style==='melee'?'slash':'shot'}
+function fire(){let mode=attackMode(),t=hero.target;if(!t)return;let base=targetAngle(t),dir={x:Math.cos(base),y:Math.sin(base)};
+if(mode==='slash'||mode==='thrust'||mode==='spin'){
+ let range=mode==='thrust'?112:mode==='spin'?82:88,half=mode==='thrust'?.22:mode==='spin'?Math.PI:0.78;
+ let hitsNow=0;
+ for(let e of alive()){let d=dist(hero,e),a=angleDiff(targetAngle(e),hero.angle);if(d<=range+e.r&&(mode==='spin'||Math.abs(a)<=half)){let v=norm(e.x-hero.x,e.y-hero.y);damage(e,mode==='thrust'?34:mode==='spin'?22:29,v,mode==='spin'?100:mode==='thrust'?145:115);hitsNow++}}
+ effect(hero.x+dir.x*range*.55,hero.y+dir.y*range*.55,range,mode==='spin'?'#c99cff':'#78dfc2',.22);attackLabel=mode==='slash'?'扇状斬り':mode==='thrust'?'直線突き':'全周回転';
+}else{
+ let dirs=mode==='triple'?[-.25,0,.25]:[0],count=mode==='rapid'?2:dirs.length;
+ for(let i=0;i<count;i++){let offset=mode==='rapid'?(i?-.07:0):dirs[i];let a=base+offset;projectiles.push({x:hero.x+Math.cos(a)*20,y:hero.y+Math.sin(a)*20,vx:Math.cos(a)*440,vy:Math.sin(a)*440,r:mode==='rapid'?5:7,life:1.4,damage:mode==='rapid'?12:mode==='triple'?16:25,knock:mode==='triple'?75:45})}
+ effect(hero.x+dir.x*25,hero.y+dir.y*25,13,'#f5d76e',.13);attackLabel=mode==='triple'?'3方向弾':mode==='rapid'?'連射':'単発弾';
+}}
 function update(dt){
-time+=dt;
-roll.cooldown=Math.max(0,roll.cooldown-dt);
-hero.lock=Math.max(0,hero.lock-dt);
-if(!hero.target||!enemies.includes(hero.target)){hero.target=nearest();hero.lock=.65}
-else if(hero.lock<=0){let n=nearest();if(n&&n!==hero.target&&dist(hero,n)<dist(hero,hero.target)*.72){hero.target=n;hero.lock=.65}}
-let t=hero.target,d=t?dist(hero,t):0,away=t?norm(hero.x-t.x,hero.y-t.y):{x:0,y:0};
-let desired={x:0,y:0},state='待機',max=100;
-
-// 近接：敵を避けず、集団へ突進する。敵との接触は押しのけて突破。
-if(style==='melee'){
- if(t){let cx=0,cy=0;for(let e of enemies){cx+=e.x;cy+=e.y}cx/=enemies.length;cy/=enemies.length;
-  let aim=norm(cx-hero.x,cy-hero.y);
-  if(d>58){desired=aim;state='敵集団へ突進';max=190}
-  else {desired=norm(t.x-hero.x,t.y-hero.y);state='密着して攻撃';max=95}
+ time+=dt;hero.attackCd=Math.max(0,hero.attackCd-dt);hero.attackFlash=Math.max(0,hero.attackFlash-dt);roll.cooldown=Math.max(0,roll.cooldown-dt);hero.lock=Math.max(0,hero.lock-dt);
+ let live=alive();if(!hero.target||hero.target.dead){hero.target=nearest();hero.lock=.5}else if(hero.lock<=0){let n=nearest();if(n&&dist(hero,n)<dist(hero,hero.target)*.72){hero.target=n;hero.lock=.5}}
+ let t=hero.target,d=t?dist(hero,t):999,away=t?norm(hero.x-t.x,hero.y-t.y):{x:0,y:0},desired={x:0,y:0},state='待機',max=100;
+ if(style==='melee'){if(t){let cx=0,cy=0;live.forEach(e=>{cx+=e.x;cy+=e.y});cx/=live.length||1;cy/=live.length||1;let aim=norm(cx-hero.x,cy-hero.y);if(d>68){desired=aim;state='敵集団へ突進';max=190}else{desired=norm(t.x-hero.x,t.y-hero.y);state='密着して攻撃';max=95}}}
+ else if(style==='ranged'){
+  if(roll.active>0){roll.active=Math.max(0,roll.active-dt);desired={x:roll.dx,y:roll.dy};state='ロールで突破';max=560}
+  else if(t&&(d<145||(d<205&&roll.cooldown<=0&&live.filter(e=>dist(hero,e)<105).length>=3))){let cx=0,cy=0;live.forEach(e=>{cx+=e.x;cy+=e.y});cx/=live.length||1;cy/=live.length||1;let dir=norm(cx-hero.x,cy-hero.y);if(d<95)dir=norm(t.x-hero.x,t.y-hero.y);roll.dx=dir.x;roll.dy=dir.y;roll.active=.34;roll.cooldown=1.45;desired=dir;state='ロール開始';max=560}
+  else if(t&&d<185){desired=away;state='射程を確保';max=115}else if(t&&d>245){desired={x:-away.x,y:-away.y};state='射程へ接近';max=105}else state='適正射程で射撃';
+ }else if(style==='mobile'){if(t){let sign=Math.sin(time*.22)>0?1:-1,side={x:-away.y*sign,y:away.x*sign};desired={x:away.x*.25+side.x*.85,y:away.y*.25+side.y*.85};if(d>210)desired={x:-away.x,y:-away.y};state='側面へ移動'}max=112}
+ else if(style==='anchor'){let h=dist(hero,hero.anchor);if(h>70){desired=norm(hero.anchor.x-hero.x,hero.anchor.y-hero.y);state='定位置へ戻る'}else if(d<125){desired=away;state='迎撃位置を維持'}else state='中央で待機';max=78}
+ // 攻撃方向へ向く。近接は接近中もターゲットを向き、遠隔は射撃時に照準。
+ if(t){let a=targetAngle(t),df=angleDiff(a,hero.angle);hero.angle+=df*(1-Math.exp(-dt*7))}
+ if(!(style==='ranged'&&roll.active>0)){let bx=hero.x<68?(68-hero.x)/68:hero.x>W-68?-(hero.x-W+68)/68:0,by=hero.y<68?(68-hero.y)/68:hero.y>H-68?-(hero.y-H+68)/68:0;desired.x+=bx*1.8;desired.y+=by*1.8}
+ let v=norm(desired.x,desired.y),k=1-Math.exp(-dt*(style==='ranged'&&roll.active>0?18:3.4));hero.vx+=(v.x*max*+$('speed').value-hero.vx)*k;hero.vy+=(v.y*max*+$('speed').value-hero.vy)*k;
+ if(len(hero.vx,hero.vy)>8){let a=Math.atan2(hero.vy,hero.vx),df=angleDiff(a,hero.angle);turn=Math.abs(df)}
+ hero.x=clamp(hero.x+hero.vx*dt,28,W-28);hero.y=clamp(hero.y+hero.vy*dt,28,H-28);
+ // Enemies pursue the hero; knockback impulses decay naturally.
+ for(let e of live){let dx=hero.x-e.x,dy=hero.y-e.y,q=len(dx,dy),u=norm(dx,dy),speed=q>54?34:0,z=1-Math.exp(-dt*2.1);e.vx+=(u.x*speed-e.vx)*z;e.vy+=(u.y*speed-e.vy)*z;e.x=clamp(e.x+e.vx*dt,22,W-22);e.y=clamp(e.y+e.vy*dt,22,H-22);e.flash=Math.max(0,e.flash-dt)}
+ // Automatic attacks. Each style has a distinct preferred range.
+ if(t&&hero.attackCd<=0&&!(style==='ranged'&&roll.active>0)){
+  let mode=attackMode(),melee=['slash','thrust','spin'].includes(mode),range=melee?(mode==='thrust'?112:mode==='spin'?82:88):style==='ranged'?320:250;
+  if(d<=range+20){fire();hero.attackCd=mode==='rapid'?.42:mode==='spin'?.95:melee?.72:.68;hero.attackFlash=.16}
  }
+ // Projectiles
+ for(let p of projectiles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;for(let e of live){if(!e.dead&&dist(p,e)<e.r+p.r){damage(e,p.damage,norm(p.vx,p.vy),p.knock);p.life=0;effect(p.x,p.y,12,'#f5d76e',.12);break}}}
+ projectiles=projectiles.filter(p=>p.life>0&&p.x>0&&p.x<W&&p.y>0&&p.y<H);
+ for(let fx of effects)fx.life-=dt;effects=effects.filter(x=>x.life>0);
+ // Respawn keeps the arena populated for repeatable observation.
+ for(let e of enemies)if(e.dead){e.respawn=(e.respawn||1.8)-dt;if(e.respawn<=0){spawnEnemy(e);delete e.respawn}}
+ $('sStyle').textContent=names[style];$('sAttack').textContent=attackLabel+' / '+state;$('sDistance').textContent=t?Math.round(d)+' px':'-';$('sKills').textContent=kills;$('sHits').textContent=hits;$('sAlive').textContent=alive().length;
+ $('description').textContent=style==='melee'?'敵集団へ突進し、近接攻撃で複数体を巻き込む。ノックバックで突破口を作れるか確認。':style==='ranged'?'敵が近づくとロールで集団を横断。抜けた先から射撃し、距離を保つ。':style==='mobile'?'側面へ回り込みながら攻撃。敵の接近方向と攻撃範囲の関係を確認。':'中央付近を維持して迎撃。敵が近づいたときの押し戻しと射程を確認。';
 }
-// 遠隔：射程維持。近づかれたらロールで敵集団を横断して反対側へ抜ける。
-else if(style==='ranged'){
- if(roll.active>0){
-  roll.active=Math.max(0,roll.active-dt);
-  desired={x:roll.dx,y:roll.dy};state='ロールで敵集団を突破';max=560;
- }else{
-  if(t && (d<145 || (d<205 && roll.cooldown<=0 && enemies.filter(e=>dist(hero,e)<105).length>=3))){
-   // 敵の方向へ踏み込み、敵集団を通過する向きにロールする。
-   let cx=0,cy=0;for(let e of enemies){cx+=e.x;cy+=e.y}cx/=enemies.length;cy/=enemies.length;
-   let dir=norm(cx-hero.x,cy-hero.y);
-   if(d<95)dir=norm(t.x-hero.x,t.y-hero.y);
-   roll.dx=dir.x;roll.dy=dir.y;roll.active=.34;roll.cooldown=1.45;
-   desired=dir;state='ロール開始';max=560;
-  }else if(t && d<185){desired=away;state='射程を確保';max=115}
-  else if(t && d>245){desired={x:-away.x,y:-away.y};state='射程へ接近';max=105}
-  else state='適正射程で射撃'; 
- }
+function draw(){
+ g.clearRect(0,0,W,H);g.strokeStyle='rgba(130,160,190,.09)';for(let x=30;x<W;x+=45){g.beginPath();g.moveTo(x,0);g.lineTo(x,H);g.stroke()}for(let y=30;y<H;y+=45){g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke()}g.strokeStyle='#3b536c';g.lineWidth=3;g.strokeRect(12,12,W-24,H-24);
+ if(style==='anchor'){g.beginPath();g.arc(hero.anchor.x,hero.anchor.y,70,0,7);g.strokeStyle='rgba(117,213,189,.3)';g.setLineDash([6,7]);g.stroke();g.setLineDash([])}
+ if(style==='ranged'){g.beginPath();g.arc(hero.x,hero.y,205,0,7);g.strokeStyle='rgba(117,213,189,.28)';g.setLineDash([5,8]);g.stroke();g.setLineDash([])}
+ if(hero.target&&!hero.target.dead){g.beginPath();g.moveTo(hero.x,hero.y);g.lineTo(hero.target.x,hero.target.y);g.strokeStyle='rgba(245,215,110,.35)';g.setLineDash([5,6]);g.stroke();g.setLineDash([])}
+ for(let e of enemies){if(e.dead)continue;g.beginPath();g.arc(e.x,e.y,e.r,0,7);g.fillStyle=e.flash>0?'#fff':'#e99a59';g.fill();g.fillStyle='#542d26';g.fillRect(e.x-13,e.y-e.r-9,26,4);g.fillStyle='#8de0a8';g.fillRect(e.x-13,e.y-e.r-9,26*Math.max(0,e.hp/e.maxHp),4);if(e===hero.target){g.beginPath();g.arc(e.x,e.y,e.r+5,0,7);g.strokeStyle='#f5d76e';g.stroke()}}
+ for(let p of projectiles){g.beginPath();g.arc(p.x,p.y,p.r,0,7);g.fillStyle='#ffe28a';g.fill();g.beginPath();g.arc(p.x,p.y,p.r+4,0,7);g.strokeStyle='rgba(255,226,138,.25)';g.stroke()}
+ for(let fx of effects){g.beginPath();g.arc(fx.x,fx.y,fx.r*(1+(1-fx.life/fx.max)*.25),0,7);g.strokeStyle=fx.color;g.globalAlpha=Math.max(0,fx.life/fx.max);g.lineWidth=3;g.stroke();g.globalAlpha=1}
+ if(style==='ranged'&&roll.active>0){g.beginPath();g.moveTo(hero.x-roll.dx*95,hero.y-roll.dy*95);g.lineTo(hero.x+roll.dx*35,hero.y+roll.dy*35);g.strokeStyle='rgba(117,213,189,.8)';g.lineWidth=13;g.lineCap='round';g.stroke()}
+ g.save();g.translate(hero.x,hero.y);g.rotate(hero.angle);g.beginPath();g.moveTo(22,0);g.lineTo(-13,-13);g.lineTo(-8,0);g.lineTo(-13,13);g.closePath();g.fillStyle='#78dfc2';g.fill();g.strokeStyle='#d6fff2';g.lineWidth=2;g.stroke();g.restore();
 }
-else if(style==='mobile'){
- if(t){let sign=Math.sin(time*.22)>0?1:-1,side={x:-away.y*sign,y:away.x*sign};desired={x:away.x*.25+side.x*.85,y:away.y*.25+side.y*.85};if(d>210)desired={x:-away.x,y:-away.y};state='側面へ移動'}
- max=112;
-}
-else if(style==='anchor'){
- let h=dist(hero,hero.anchor);if(h>70){desired=norm(hero.anchor.x-hero.x,hero.anchor.y-hero.y);state='定位置へ戻る'}else if(d<125){desired=away;state='迎撃位置を維持'}else state='中央で待機';max=78;
-}
-
-// 通常移動時のみ壁回避を適用。ロール中は進行方向を維持し、壁際で停止しないよう境界で制限。
-if(!(style==='ranged'&&roll.active>0)){
- let bx=hero.x<68?(68-hero.x)/68:hero.x>W-68?-(hero.x-W+68)/68:0;
- let by=hero.y<68?(68-hero.y)/68:hero.y>H-68?-(hero.y-H+68)/68:0;
- desired.x+=bx*1.8;desired.y+=by*1.8;
-}
-let v=norm(desired.x,desired.y),k=1-Math.exp(-dt*(style==='ranged'&&roll.active>0?18:3.4));
-hero.vx+=(v.x*max-hero.vx)*k;hero.vy+=(v.y*max-hero.vy)*k;
-if(len(hero.vx,hero.vy)>8){let a=Math.atan2(hero.vy,hero.vx),df=Math.atan2(Math.sin(a-hero.angle),Math.cos(a-hero.angle));hero.angle+=df*(1-Math.exp(-dt*5));turn=Math.abs(df)}
-hero.x=clamp(hero.x+hero.vx*dt,28,W-28);hero.y=clamp(hero.y+hero.vy*dt,28,H-28);
-
-// 敵は主人公を避ける。ロール中は敵との接触を無視して通過する。
-for(let e of enemies){
- let dx=hero.x-e.x,dy=hero.y-e.y,q=len(dx,dy),u=norm(dx,dy);
- let vx=q>80?u.x*26:0,vy=q>80?u.y*26:0;
- if(q<48){let push=(style==='melee'?125:style==='ranged'&&roll.active>0?0:34);vx-=u.x*push;vy-=u.y*push}
- let z=1-Math.exp(-dt*1.5);e.vx+=(vx-e.vx)*z;e.vy+=(vy-e.vy)*z;
- e.x=clamp(e.x+e.vx*dt,24,W-24);e.y=clamp(e.y+e.vy*dt,24,H-24);
-}
-$('sStyle').textContent=names[style];$('sDistance').textContent=t?Math.round(d)+' px':'-';
-$('sState').textContent=state;$('sTurn').textContent=Math.round(turn*180/Math.PI)+'°';
-$('description').textContent=style==='melee'?'敵を避けずに集団へ突進。接触した敵を押しのけて突破します。':style==='ranged'?'敵が近づくとロールで集団を横断し、反対側へ抜けて射程を取り直します。':desc[style];
-}
-function draw(){g.clearRect(0,0,W,H);g.strokeStyle='rgba(130,160,190,.09)';for(let x=30;x<W;x+=45){g.beginPath();g.moveTo(x,0);g.lineTo(x,H);g.stroke()}for(let y=30;y<H;y+=45){g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke()}g.strokeStyle='#3b536c';g.lineWidth=3;g.strokeRect(12,12,W-24,H-24);
-if(style==='anchor'){g.beginPath();g.arc(hero.anchor.x,hero.anchor.y,70,0,7);g.strokeStyle='rgba(117,213,189,.3)';g.setLineDash([6,7]);g.stroke();g.setLineDash([])}
-if(style==='ranged'){g.beginPath();g.arc(hero.x,hero.y,205,0,7);g.strokeStyle='rgba(117,213,189,.28)';g.setLineDash([5,8]);g.stroke();g.setLineDash([])}
-if(hero.target){g.beginPath();g.moveTo(hero.x,hero.y);g.lineTo(hero.target.x,hero.target.y);g.strokeStyle='rgba(245,215,110,.5)';g.setLineDash([5,6]);g.stroke();g.setLineDash([])}
-for(let e of enemies){g.beginPath();g.arc(e.x,e.y,e.r,0,7);g.fillStyle=e===hero.target?'#f5d76e':'#e99a59';g.fill();g.beginPath();g.arc(e.x-4,e.y-4,3,0,7);g.fillStyle='#fff1d4';g.fill()}
-if(style==='ranged'&&roll.active>0){g.beginPath();g.moveTo(hero.x-roll.dx*95,hero.y-roll.dy*95);g.lineTo(hero.x+roll.dx*35,hero.y+roll.dy*35);g.strokeStyle='rgba(117,213,189,.8)';g.lineWidth=13;g.lineCap='round';g.stroke()}g.save();g.translate(hero.x,hero.y);g.rotate(hero.angle);g.beginPath();g.moveTo(22,0);g.lineTo(-13,-13);g.lineTo(-8,0);g.lineTo(-13,13);g.closePath();g.fillStyle='#78dfc2';g.fill();g.strokeStyle='#d6fff2';g.lineWidth=2;g.stroke();g.restore()}
 function frame(ts){if(!last)last=ts;let dt=Math.min((ts-last)/1000,.04);last=ts;if(!paused)update(dt);draw();requestAnimationFrame(frame)}
 document.querySelectorAll('[data-style]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-style]').forEach(x=>x.classList.remove('active'));b.classList.add('active');style=b.dataset.style;hero.anchor={x:hero.x,y:hero.y}});
-$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'再開':'一時停止'};$('reset').onclick=reset;$('count').onchange=reset;reset();requestAnimationFrame(frame)})();
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'再開':'一時停止'};$('reset').onclick=reset;$('count').onchange=reset;$('resetStats').onclick=()=>{kills=0;hits=0};reset();requestAnimationFrame(frame);
+})();
 </script></html>
