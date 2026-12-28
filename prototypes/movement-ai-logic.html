@@ -14,32 +14,84 @@
 </main><script>
 (()=>{const c=document.querySelector('#arena'),g=c.getContext('2d'),W=900,H=600,$=id=>document.getElementById(id);
 const hero={x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420}};
-let enemies=[],style='melee',paused=false,last=0,time=0,turn=0;
+let enemies=[],style='melee',paused=false,last=0,time=0,turn=0,roll={active:0,cooldown:0,dx:0,dy:0};
 const names={melee:'近接突撃',ranged:'遠距離維持',mobile:'機動戦闘',anchor:'定位置迎撃'};
 const desc={melee:'敵の密集地点へ接近し、攻撃後も前進。包囲された場合は隙間を探します。',ranged:'適正射程を保ち、近づかれたら距離を取ります。',mobile:'敵の側面を回り込み、一定のリズムで位置を変えます。',anchor:'中央付近を維持し、敵を引きつけて迎撃します。'};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),len=(x,y)=>Math.hypot(x,y),norm=(x,y)=>{let d=len(x,y)||1;return{x:x/d,y:y/d}},dist=(a,b)=>len(a.x-b.x,a.y-b.y);
 function reset(){enemies=[];let n=+$('count').value;for(let i=0;i<n;i++){let a=2*Math.PI*i/n+(Math.random()-.5)*.35,r=175+Math.random()*100;enemies.push({x:450+Math.cos(a)*r,y:300+Math.sin(a)*r,vx:0,vy:0,r:15+Math.random()*5})}Object.assign(hero,{x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420}});time=0}
 function nearest(){return enemies.reduce((a,e)=>!a||dist(hero,e)<dist(hero,a)?e:a,null)}
-function update(dt){time+=dt;hero.lock=Math.max(0,hero.lock-dt);if(!hero.target||!enemies.includes(hero.target)){hero.target=nearest();hero.lock=.65}else if(hero.lock<=0){let n=nearest();if(n&&n!==hero.target&&dist(hero,n)<dist(hero,hero.target)*.72){hero.target=n;hero.lock=.65}}
-let t=hero.target,d=t?dist(hero,t):0,away=t?norm(hero.x-t.x,hero.y-t.y):{x:0,y:0},desired={x:0,y:0},state='待機';
-if(t){if(style==='melee'){if(d>70){desired={x:-away.x,y:-away.y};state='接近'}else if(d<48){desired=away;state='位置調整'}else state='攻撃位置を維持';
-let sx=0,sy=0;for(let e of enemies)if(dist(hero,e)<125){sx+=e.x;sy+=e.y}if(enemies.length>1&&d>85){let v=norm(sx/enemies.length-hero.x,sy/enemies.length-hero.y);desired.x+=v.x*.35;desired.y+=v.y*.35}}
-if(style==='ranged'){if(d<174){desired=away;state='距離を取る'}else if(d>238){desired={x:-away.x,y:-away.y};state='射程へ接近'}else state='適正射程を維持'}
-if(style==='mobile'){let sign=Math.sin(time*.22)>0?1:-1,side={x:-away.y*sign,y:away.x*sign};desired={x:away.x*.25+side.x*.85,y:away.y*.25+side.y*.85};if(d>210)desired={x:-away.x,y:-away.y};state='側面へ移動'}
-if(style==='anchor'){let h=dist(hero,hero.anchor);if(h>70){desired=norm(hero.anchor.x-hero.x,hero.anchor.y-hero.y);state='定位置へ戻る'}else if(d<125){desired=away;state='迎撃位置を維持'}else state='中央で待機'}
+function update(dt){
+time+=dt;
+roll.cooldown=Math.max(0,roll.cooldown-dt);
+hero.lock=Math.max(0,hero.lock-dt);
+if(!hero.target||!enemies.includes(hero.target)){hero.target=nearest();hero.lock=.65}
+else if(hero.lock<=0){let n=nearest();if(n&&n!==hero.target&&dist(hero,n)<dist(hero,hero.target)*.72){hero.target=n;hero.lock=.65}}
+let t=hero.target,d=t?dist(hero,t):0,away=t?norm(hero.x-t.x,hero.y-t.y):{x:0,y:0};
+let desired={x:0,y:0},state='待機',max=100;
+
+// 近接：敵を避けず、集団へ突進する。敵との接触は押しのけて突破。
+if(style==='melee'){
+ if(t){let cx=0,cy=0;for(let e of enemies){cx+=e.x;cy+=e.y}cx/=enemies.length;cy/=enemies.length;
+  let aim=norm(cx-hero.x,cy-hero.y);
+  if(d>58){desired=aim;state='敵集団へ突進';max=190}
+  else {desired=norm(t.x-hero.x,t.y-hero.y);state='密着して攻撃';max=95}
+ }
 }
-let sx=0,sy=0;for(let e of enemies){let dx=hero.x-e.x,dy=hero.y-e.y,q=len(dx,dy);if(q<62){let f=(62-q)/62;sx+=dx/(q||1)*f;sy+=dy/(q||1)*f}}desired.x+=sx*.9;desired.y+=sy*.9;
-let bx=hero.x<68?(68-hero.x)/68:hero.x>W-68?-(hero.x-W+68)/68:0,by=hero.y<68?(68-hero.y)/68:hero.y>H-68?-(hero.y-H+68)/68:0;desired.x+=bx*1.8;desired.y+=by*1.8;
-let v=norm(desired.x,desired.y),max=(style==='mobile'?112:style==='melee'?105:style==='ranged'?92:78)*+$('speed').value,k=1-Math.exp(-dt*3.4);hero.vx+=(v.x*max-hero.vx)*k;hero.vy+=(v.y*max-hero.vy)*k;if(len(hero.vx,hero.vy)>8){let a=Math.atan2(hero.vy,hero.vx),df=Math.atan2(Math.sin(a-hero.angle),Math.cos(a-hero.angle));hero.angle+=df*(1-Math.exp(-dt*5));turn=Math.abs(df)}
+// 遠隔：射程維持。近づかれたらロールで敵集団を横断して反対側へ抜ける。
+else if(style==='ranged'){
+ if(roll.active>0){
+  roll.active=Math.max(0,roll.active-dt);
+  desired={x:roll.dx,y:roll.dy};state='ロールで敵集団を突破';max=560;
+ }else{
+  if(t && (d<145 || (d<205 && roll.cooldown<=0 && enemies.filter(e=>dist(hero,e)<105).length>=3))){
+   // 敵の方向へ踏み込み、敵集団を通過する向きにロールする。
+   let cx=0,cy=0;for(let e of enemies){cx+=e.x;cy+=e.y}cx/=enemies.length;cy/=enemies.length;
+   let dir=norm(cx-hero.x,cy-hero.y);
+   if(d<95)dir=norm(t.x-hero.x,t.y-hero.y);
+   roll.dx=dir.x;roll.dy=dir.y;roll.active=.34;roll.cooldown=1.45;
+   desired=dir;state='ロール開始';max=560;
+  }else if(t && d<185){desired=away;state='射程を確保';max=115}
+  else if(t && d>245){desired={x:-away.x,y:-away.y};state='射程へ接近';max=105}
+  else state='適正射程で射撃'; 
+ }
+}
+else if(style==='mobile'){
+ if(t){let sign=Math.sin(time*.22)>0?1:-1,side={x:-away.y*sign,y:away.x*sign};desired={x:away.x*.25+side.x*.85,y:away.y*.25+side.y*.85};if(d>210)desired={x:-away.x,y:-away.y};state='側面へ移動'}
+ max=112;
+}
+else if(style==='anchor'){
+ let h=dist(hero,hero.anchor);if(h>70){desired=norm(hero.anchor.x-hero.x,hero.anchor.y-hero.y);state='定位置へ戻る'}else if(d<125){desired=away;state='迎撃位置を維持'}else state='中央で待機';max=78;
+}
+
+// 通常移動時のみ壁回避を適用。ロール中は進行方向を維持し、壁際で停止しないよう境界で制限。
+if(!(style==='ranged'&&roll.active>0)){
+ let bx=hero.x<68?(68-hero.x)/68:hero.x>W-68?-(hero.x-W+68)/68:0;
+ let by=hero.y<68?(68-hero.y)/68:hero.y>H-68?-(hero.y-H+68)/68:0;
+ desired.x+=bx*1.8;desired.y+=by*1.8;
+}
+let v=norm(desired.x,desired.y),k=1-Math.exp(-dt*(style==='ranged'&&roll.active>0?18:3.4));
+hero.vx+=(v.x*max-hero.vx)*k;hero.vy+=(v.y*max-hero.vy)*k;
+if(len(hero.vx,hero.vy)>8){let a=Math.atan2(hero.vy,hero.vx),df=Math.atan2(Math.sin(a-hero.angle),Math.cos(a-hero.angle));hero.angle+=df*(1-Math.exp(-dt*5));turn=Math.abs(df)}
 hero.x=clamp(hero.x+hero.vx*dt,28,W-28);hero.y=clamp(hero.y+hero.vy*dt,28,H-28);
-for(let e of enemies){let dx=hero.x-e.x,dy=hero.y-e.y,q=len(dx,dy),u=norm(dx,dy),vx=q>80?u.x*26:0,vy=q>80?u.y*26:0;if(q<48){vx-=u.x*34;vy-=u.y*34}let z=1-Math.exp(-dt*1.5);e.vx+=(vx-e.vx)*z;e.vy+=(vy-e.vy)*z;e.x=clamp(e.x+e.vx*dt,24,W-24);e.y=clamp(e.y+e.vy*dt,24,H-24)}
-$('sStyle').textContent=names[style];$('sDistance').textContent=t?Math.round(d)+' px':'-';$('sState').textContent=state;$('sTurn').textContent=Math.round(turn*180/Math.PI)+'°';$('description').textContent=desc[style]}
+
+// 敵は主人公を避ける。ロール中は敵との接触を無視して通過する。
+for(let e of enemies){
+ let dx=hero.x-e.x,dy=hero.y-e.y,q=len(dx,dy),u=norm(dx,dy);
+ let vx=q>80?u.x*26:0,vy=q>80?u.y*26:0;
+ if(q<48){let push=(style==='melee'?125:style==='ranged'&&roll.active>0?0:34);vx-=u.x*push;vy-=u.y*push}
+ let z=1-Math.exp(-dt*1.5);e.vx+=(vx-e.vx)*z;e.vy+=(vy-e.vy)*z;
+ e.x=clamp(e.x+e.vx*dt,24,W-24);e.y=clamp(e.y+e.vy*dt,24,H-24);
+}
+$('sStyle').textContent=names[style];$('sDistance').textContent=t?Math.round(d)+' px':'-';
+$('sState').textContent=state;$('sTurn').textContent=Math.round(turn*180/Math.PI)+'°';
+$('description').textContent=style==='melee'?'敵を避けずに集団へ突進。接触した敵を押しのけて突破します。':style==='ranged'?'敵が近づくとロールで集団を横断し、反対側へ抜けて射程を取り直します。':desc[style];
+}
 function draw(){g.clearRect(0,0,W,H);g.strokeStyle='rgba(130,160,190,.09)';for(let x=30;x<W;x+=45){g.beginPath();g.moveTo(x,0);g.lineTo(x,H);g.stroke()}for(let y=30;y<H;y+=45){g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke()}g.strokeStyle='#3b536c';g.lineWidth=3;g.strokeRect(12,12,W-24,H-24);
 if(style==='anchor'){g.beginPath();g.arc(hero.anchor.x,hero.anchor.y,70,0,7);g.strokeStyle='rgba(117,213,189,.3)';g.setLineDash([6,7]);g.stroke();g.setLineDash([])}
 if(style==='ranged'){g.beginPath();g.arc(hero.x,hero.y,205,0,7);g.strokeStyle='rgba(117,213,189,.28)';g.setLineDash([5,8]);g.stroke();g.setLineDash([])}
 if(hero.target){g.beginPath();g.moveTo(hero.x,hero.y);g.lineTo(hero.target.x,hero.target.y);g.strokeStyle='rgba(245,215,110,.5)';g.setLineDash([5,6]);g.stroke();g.setLineDash([])}
 for(let e of enemies){g.beginPath();g.arc(e.x,e.y,e.r,0,7);g.fillStyle=e===hero.target?'#f5d76e':'#e99a59';g.fill();g.beginPath();g.arc(e.x-4,e.y-4,3,0,7);g.fillStyle='#fff1d4';g.fill()}
-g.save();g.translate(hero.x,hero.y);g.rotate(hero.angle);g.beginPath();g.moveTo(22,0);g.lineTo(-13,-13);g.lineTo(-8,0);g.lineTo(-13,13);g.closePath();g.fillStyle='#78dfc2';g.fill();g.strokeStyle='#d6fff2';g.lineWidth=2;g.stroke();g.restore()}
+if(style==='ranged'&&roll.active>0){g.beginPath();g.moveTo(hero.x-roll.dx*95,hero.y-roll.dy*95);g.lineTo(hero.x+roll.dx*35,hero.y+roll.dy*35);g.strokeStyle='rgba(117,213,189,.8)';g.lineWidth=13;g.lineCap='round';g.stroke()}g.save();g.translate(hero.x,hero.y);g.rotate(hero.angle);g.beginPath();g.moveTo(22,0);g.lineTo(-13,-13);g.lineTo(-8,0);g.lineTo(-13,13);g.closePath();g.fillStyle='#78dfc2';g.fill();g.strokeStyle='#d6fff2';g.lineWidth=2;g.stroke();g.restore()}
 function frame(ts){if(!last)last=ts;let dt=Math.min((ts-last)/1000,.04);last=ts;if(!paused)update(dt);draw();requestAnimationFrame(frame)}
 document.querySelectorAll('[data-style]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-style]').forEach(x=>x.classList.remove('active'));b.classList.add('active');style=b.dataset.style;hero.anchor={x:hero.x,y:hero.y}});
 $('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'再開':'一時停止'};$('reset').onclick=reset;$('count').onchange=reset;reset();requestAnimationFrame(frame)})();
