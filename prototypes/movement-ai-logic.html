@@ -28,12 +28,12 @@
 (()=>{
 const c=document.querySelector('#arena'),g=c.getContext('2d'),W=900,H=600,$=id=>document.getElementById(id);
 const hero={x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420},attackCd:0,attackFlash:0};
-let enemies=[],projectiles=[],effects=[],style='melee',paused=false,last=0,time=0,turn=0,roll={active:0,cooldown:0,dx:0,dy:0},kills=0,hits=0,attackLabel='待機';
+let enemies=[],projectiles=[],effects=[],style='melee',paused=false,last=0,time=0,turn=0,roll={active:0,cooldown:0,dx:0,dy:0,escape:0},kills=0,hits=0,attackLabel='待機';
 const names={melee:'近接突撃',ranged:'遠距離ロール',mobile:'機動戦闘',anchor:'定位置迎撃'};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),len=(x,y)=>Math.hypot(x,y),norm=(x,y)=>{let d=len(x,y)||1;return{x:x/d,y:y/d}},dist=(a,b)=>len(a.x-b.x,a.y-b.y);
 const angleDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
 function spawnEnemy(e){let a=Math.random()*Math.PI*2,r=220+Math.random()*80;e.x=clamp(hero.x+Math.cos(a)*r,35,W-35);e.y=clamp(hero.y+Math.sin(a)*r,35,H-35);e.hp=e.maxHp=65;e.vx=e.vy=0;e.flash=0;e.dead=false}
-function reset(){enemies=[];projectiles=[];effects=[];let n=+$('count').value;for(let i=0;i<n;i++){let a=2*Math.PI*i/n+(Math.random()-.5)*.35,r=175+Math.random()*100;enemies.push({x:450+Math.cos(a)*r,y:300+Math.sin(a)*r,vx:0,vy:0,r:16,maxHp:65,hp:65,flash:0,dead:false})}Object.assign(hero,{x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420},attackCd:0,attackFlash:0});projectiles=[];effects=[];roll={active:0,cooldown:0,dx:0,dy:0};time=0}
+function reset(){enemies=[];projectiles=[];effects=[];let n=+$('count').value;for(let i=0;i<n;i++){let a=2*Math.PI*i/n+(Math.random()-.5)*.35,r=175+Math.random()*100;enemies.push({x:450+Math.cos(a)*r,y:300+Math.sin(a)*r,vx:0,vy:0,r:16,maxHp:65,hp:65,flash:0,dead:false})}Object.assign(hero,{x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420},attackCd:0,attackFlash:0});projectiles=[];effects=[];roll={active:0,cooldown:0,dx:0,dy:0,escape:0};time=0}
 function nearest(){return enemies.filter(e=>!e.dead).reduce((a,e)=>!a||dist(hero,e)<dist(hero,a)?e:a,null)}
 function alive(){return enemies.filter(e=>!e.dead)}
 function effect(x,y,r,color,duration=.22){effects.push({x,y,r,color,life:duration,max:duration})}
@@ -55,17 +55,39 @@ function update(dt){
  time+=dt;hero.attackCd=Math.max(0,hero.attackCd-dt);hero.attackFlash=Math.max(0,hero.attackFlash-dt);roll.cooldown=Math.max(0,roll.cooldown-dt);hero.lock=Math.max(0,hero.lock-dt);
  let live=alive();if(!hero.target||hero.target.dead){hero.target=nearest();hero.lock=.5}else if(hero.lock<=0){let n=nearest();if(n&&dist(hero,n)<dist(hero,hero.target)*.72){hero.target=n;hero.lock=.5}}
  let t=hero.target,d=t?dist(hero,t):999,away=t?norm(hero.x-t.x,hero.y-t.y):{x:0,y:0},desired={x:0,y:0},state='待機',max=100;
- if(style==='melee'){if(t){let aim=norm(t.x-hero.x,t.y-hero.y);if(d>62){desired=aim;state='ターゲットへ突進';max=205}else{desired=aim;state='密着して攻撃';max=55}}}
+ if(style==='melee'){
+  if(t){
+   let aim=norm(t.x-hero.x,t.y-hero.y);
+   // Keep a small attack gap: approach, hold, or step out instead of entering the target's center.
+   if(d>88){desired=aim;state='突進';max=185}
+   else if(d<61){desired={x:-aim.x,y:-aim.y};state='間合いを取り直す';max=105}
+   else {desired={x:0,y:0};state='攻撃間合い';max=0}
+  }
+ }
  else if(style==='ranged'){
-  if(roll.active>0){roll.active=Math.max(0,roll.active-dt);desired={x:roll.dx,y:roll.dy};state='ロールで突破';max=560}
-  else if(t&&(d<145||(d<205&&roll.cooldown<=0&&live.filter(e=>dist(hero,e)<105).length>=3))){let cx=0,cy=0;live.forEach(e=>{cx+=e.x;cy+=e.y});cx/=live.length||1;cy/=live.length||1;let dir=norm(cx-hero.x,cy-hero.y);if(d<95)dir=norm(t.x-hero.x,t.y-hero.y);roll.dx=dir.x;roll.dy=dir.y;roll.active=.34;roll.cooldown=1.45;desired=dir;state='ロール開始';max=560}
-  else if(t&&d<185){desired=away;state='射程を確保';max=115}else if(t&&d>245){desired={x:-away.x,y:-away.y};state='射程へ接近';max=105}else state='適正射程で射撃';
+  if(roll.active>0){
+   roll.active=Math.max(0,roll.active-dt);desired={x:roll.dx,y:roll.dy};state='ロールで敵集団を横断';max=500;
+   if(roll.active===0)roll.escape=.65;
+  }else if(roll.escape>0){
+   roll.escape=Math.max(0,roll.escape-dt);desired={x:roll.dx,y:roll.dy};state='ロール後の離脱';max=145;
+  }else{
+   // Roll only as an emergency escape when surrounded, never just because the target is nearby.
+   let close=live.filter(e=>dist(hero,e)<92),crowd=close.length>=3;
+   if(t&&roll.cooldown<=0&&(crowd||d<62)){
+    let cx=0,cy=0;let group=crowd?close:[t];group.forEach(e=>{cx+=e.x;cy+=e.y});cx/=group.length;cy/=group.length;
+    // Cross the enemy pack and continue toward the far side.
+    let dir=norm(cx-hero.x,cy-hero.y);roll.dx=dir.x;roll.dy=dir.y;
+    roll.active=.42;roll.cooldown=3.0;desired=dir;state='緊急ロール';max=500;
+   }else if(t&&d<175){desired=away;state='射程を確保';max=125}
+   else if(t&&d>245){desired={x:-away.x,y:-away.y};state='射程へ接近';max=105}
+   else state='適正射程で射撃';
+  }
  }else if(style==='mobile'){if(t){let sign=Math.sin(time*.22)>0?1:-1,side={x:-away.y*sign,y:away.x*sign};desired={x:away.x*.25+side.x*.85,y:away.y*.25+side.y*.85};if(d>210)desired={x:-away.x,y:-away.y};state='側面へ移動'}max=112}
  else if(style==='anchor'){let h=dist(hero,hero.anchor);if(h>70){desired=norm(hero.anchor.x-hero.x,hero.anchor.y-hero.y);state='定位置へ戻る'}else if(d<125){desired=away;state='迎撃位置を維持'}else state='中央で待機';max=78}
  // 攻撃方向へ向く。近接は接近中もターゲットを向き、遠隔は射撃時に照準。
  if(t){let a=targetAngle(t),df=angleDiff(a,hero.angle);hero.angle+=df*(1-Math.exp(-dt*12))}
  if(!(style==='ranged'&&roll.active>0)){let bx=hero.x<68?(68-hero.x)/68:hero.x>W-68?-(hero.x-W+68)/68:0,by=hero.y<68?(68-hero.y)/68:hero.y>H-68?-(hero.y-H+68)/68:0;desired.x+=bx*1.8;desired.y+=by*1.8}
- let v=norm(desired.x,desired.y),k=1-Math.exp(-dt*(style==='ranged'&&roll.active>0?18:3.4));hero.vx+=(v.x*max*+$('speed').value-hero.vx)*k;hero.vy+=(v.y*max*+$('speed').value-hero.vy)*k;
+ let v=norm(desired.x,desired.y),k=1-Math.exp(-dt*(style==='ranged'&&roll.active>0?18:style==='melee'?7:3.4));hero.vx+=(v.x*max*+$('speed').value-hero.vx)*k;hero.vy+=(v.y*max*+$('speed').value-hero.vy)*k;
  if(len(hero.vx,hero.vy)>8){let a=Math.atan2(hero.vy,hero.vx),df=angleDiff(a,hero.angle);turn=Math.abs(df)}
  hero.x=clamp(hero.x+hero.vx*dt,28,W-28);hero.y=clamp(hero.y+hero.vy*dt,28,H-28);
  // Enemies pursue the hero; knockback impulses decay naturally.
@@ -74,7 +96,7 @@ function update(dt){
  if(t&&hero.attackCd<=0&&!(style==='ranged'&&roll.active>0)){
   let mode=attackMode(),melee=['slash','thrust','spin'].includes(mode);
   let range=melee?(mode==='thrust'?132:mode==='spin'?102:112):style==='ranged'?380:300;
-  if(d<=range){fire();hero.attackCd=mode==='rapid'?.32:mode==='spin'?.78:melee?.58:.48;hero.attackFlash=.2}
+  if(d<=range && (style!=='melee'||d<=125)){fire();hero.attackCd=mode==='rapid'?.32:mode==='spin'?.78:melee?.58:.48;hero.attackFlash=.2}
  }
  // Projectiles
  for(let p of projectiles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;for(let e of enemies){if(!e.dead&&dist(p,e)<e.r+p.r+5){damage(e,p.damage,norm(p.vx,p.vy),p.knock);p.life=0;effect(p.x,p.y,15,'#f5d76e',.16);break}}}
