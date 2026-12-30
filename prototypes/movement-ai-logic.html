@@ -12,7 +12,7 @@
 <label class="check"><input id="knock" type="checkbox" checked> ノックバック</label>
 <label>敵数 <select id="count"><option>5</option><option selected>8</option><option>12</option><option>16</option></select></label>
 <label>敵AI <select id="enemyAI"><option value="mixed" selected>ミックス</option><option value="chase">全員：追跡</option><option value="warp">全員：ワープ</option><option value="charger">全員：突進</option><option value="kiter">全員：引き撃ち移動</option><option value="orbit">全員：周回</option><option value="ambush">全員：待ち伏せ</option><option value="leaper">全員：跳躍</option><option value="flanker">全員：背後取り</option><option value="burrow">全員：潜行奇襲</option></select></label>
-<label>速度 <select id="speed"><option value=".8">ゆっくり</option><option value="1" selected>標準</option><option value="1.25">速い</option></select></label>
+<label>主人公速度 <select id="speed"><option value=".8">ゆっくり</option><option value="1" selected>標準</option><option value="1.25">速い</option></select></label>
 </div>
 <div class="bar"><button id="pause">一時停止</button><button id="reset">配置リセット</button><button id="resetStats">戦績リセット</button></div>
 <canvas id="arena" width="900" height="600"></canvas>
@@ -25,32 +25,42 @@
 <div class="stat"><b>生存敵</b><span id="sAlive">0</span></div>
 <div class="stat"><b>ロール</b><span id="sRoll">未使用</span></div>
 <div class="stat"><b>敵AI内訳</b><span id="sEnemyMix">-</span></div>
+<div class="stat"><b>注目中の敵</b><span id="sTargetAI">-</span></div>
 </div>
 <div class="panel"><b>試すポイント</b><p id="description">近接は敵集団へ突進して扇状斬り。ノックバックをON/OFFして、敵を押し広げながら戦えるか比較します。</p><p class="small">敵AI：追跡／ワープ／突進／引き撃ち／周回／待ち伏せ／跳躍／背後取り／潜行奇襲。色と予兆表示で行動を見分けられます。敵同士も押し合い、同じ場所に重なりにくくしています。</p></div>
 </main><script>
 (()=>{
 const c=document.querySelector('#arena'),g=c.getContext('2d'),W=900,H=600,$=id=>document.getElementById(id);
 const hero={x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420},attackCd:0,attackFlash:0};
-let enemies=[],projectiles=[],effects=[],style='melee',paused=false,last=0,time=0,turn=0,roll={active:0,cooldown:0,dx:0,dy:0,escape:0,usedThisEncounter:false,clearTime:0},kills=0,hits=0,attackLabel='待機';
+let enemies=[],projectiles=[],effects=[],style='melee',paused=false,last=0,time=0,roll={active:0,cooldown:0,dx:0,dy:0,escape:0,usedThisEncounter:false,clearTime:0},kills=0,hits=0,attackLabel='待機';
 const names={melee:'近接突撃',ranged:'遠距離機動',mobile:'機動戦闘',anchor:'定位置迎撃'};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),len=(x,y)=>Math.hypot(x,y),norm=(x,y)=>{let d=len(x,y)||1;return{x:x/d,y:y/d}},dist=(a,b)=>len(a.x-b.x,a.y-b.y);
 const angleDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
 const enemyKinds=['chase','warp','charger','kiter','orbit','ambush','leaper','flanker','burrow'];
 const enemyNames={chase:'追跡',warp:'ワープ',charger:'突進',kiter:'引き撃ち',orbit:'周回',ambush:'待ち伏せ',leaper:'跳躍',flanker:'背後取り',burrow:'潜行'};
 function chooseEnemyKind(){let v=$('enemyAI').value;return v==='mixed'?enemyKinds[Math.floor(Math.random()*enemyKinds.length)]:v}
-function spawnEnemy(e){let a=Math.random()*Math.PI*2,r=220+Math.random()*80;e.x=clamp(hero.x+Math.cos(a)*r,35,W-35);e.y=clamp(hero.y+Math.sin(a)*r,35,H-35);e.hp=e.maxHp=65;e.vx=e.vy=0;e.flash=0;e.dead=false;e.kind=chooseEnemyKind();e.aiTime=Math.random()*1.5;e.phase='move';e.phaseTime=0;e.orbitDir=Math.random()<.5?-1:1;e.dashX=e.dashY=e.burrowX=e.burrowY=0}
+function spawnEnemy(e){
+ let px=hero.x,py=hero.y;
+ for(let tries=0;tries<16;tries++){
+  let a=Math.random()*Math.PI*2,r=245+Math.random()*85;
+  let x=clamp(hero.x+Math.cos(a)*r,42,W-42),y=clamp(hero.y+Math.sin(a)*r,42,H-42);
+  if(enemies.every(other=>other===e||other.dead||len(x-other.x,y-other.y)>52)){px=x;py=y;break}
+  px=x;py=y;
+ }
+ e.x=px;e.y=py;e.hp=e.maxHp=65;e.vx=e.vy=0;e.flash=0;e.dead=false;e.kind=chooseEnemyKind();e.aiTime=1.0+Math.random()*2.0;e.phase='move';e.phaseTime=0;e.orbitDir=Math.random()<.5?-1:1;e.dashX=e.dashY=e.burrowX=e.burrowY=0;
+}
 function reset(){enemies=[];projectiles=[];effects=[];let n=+$('count').value;for(let i=0;i<n;i++){let a=2*Math.PI*i/n+(Math.random()-.5)*.35,r=175+Math.random()*100;enemies.push({x:450+Math.cos(a)*r,y:300+Math.sin(a)*r,vx:0,vy:0,r:16,maxHp:65,hp:65,flash:0,dead:false,kind:chooseEnemyKind(),aiTime:Math.random()*1.5,phase:'move',phaseTime:0,orbitDir:Math.random()<.5?-1:1,dashX:0,dashY:0,burrowX:0,burrowY:0})}Object.assign(hero,{x:450,y:420,vx:0,vy:0,angle:-1.57,target:null,lock:0,anchor:{x:450,y:420},attackCd:0,attackFlash:0});projectiles=[];effects=[];roll={active:0,cooldown:0,dx:0,dy:0,escape:0,usedThisEncounter:false,clearTime:0};time=0}
-function nearest(){return enemies.filter(e=>!e.dead).reduce((a,e)=>!a||dist(hero,e)<dist(hero,a)?e:a,null)}
+function nearest(){return enemies.filter(isTargetable).reduce((a,e)=>!a||dist(hero,e)<dist(hero,a)?e:a,null)}
 function alive(){return enemies.filter(e=>!e.dead)}
+function isTargetable(e){return !!e&&!e.dead&&!(e.kind==='burrow'&&e.phase==='burrow')&&!(e.kind==='warp'&&e.phase==='vanish')}
 function effect(x,y,r,color,duration=.22){effects.push({x,y,r,color,life:duration,max:duration})}
-function damage(e,n,dir,force=0){if(e.dead)return;e.hp-=n;e.flash=.12;hits++;if(force>0&&$('knock').checked){e.vx+=dir.x*force;e.vy+=dir.y*force;effect(e.x,e.y,14,'#f5d76e',.18)}if(e.hp<=0){e.dead=true;kills++;effect(e.x,e.y,28,'#ffcf76',.38)}}
+function damage(e,n,dir,force=0){if(!isTargetable(e))return;e.hp-=n;e.flash=.12;hits++;if(force>0&&$('knock').checked){e.vx+=dir.x*force;e.vy+=dir.y*force;effect(e.x,e.y,14,'#f5d76e',.18)}if(e.hp<=0){e.dead=true;kills++;effect(e.x,e.y,28,'#ffcf76',.38)}}
 function targetAngle(e){return Math.atan2(e.y-hero.y,e.x-hero.x)}
 function attackMode(){let a=$('attack').value;if(a!=='auto')return a;return style==='melee'?'slash':'shot'}
 function fire(){let mode=attackMode(),t=hero.target;if(!t)return;let base=targetAngle(t),dir={x:Math.cos(base),y:Math.sin(base)};
 if(mode==='slash'||mode==='thrust'||mode==='spin'){
  let range=mode==='thrust'?112:mode==='spin'?82:88,half=mode==='thrust'?.22:mode==='spin'?Math.PI:0.78;
- let hitsNow=0;
- for(let e of alive()){let d=dist(hero,e),a=angleDiff(targetAngle(e),hero.angle);if(d<=range+e.r&&(mode==='spin'||Math.abs(a)<=half)){let v=norm(e.x-hero.x,e.y-hero.y);damage(e,mode==='thrust'?34:mode==='spin'?22:29,v,mode==='spin'?100:mode==='thrust'?145:115);hitsNow++}}
+ for(let e of alive()){if(!isTargetable(e))continue;let d=dist(hero,e),a=angleDiff(targetAngle(e),hero.angle);if(d<=range+e.r&&(mode==='spin'||Math.abs(a)<=half)){let v=norm(e.x-hero.x,e.y-hero.y);damage(e,mode==='thrust'?34:mode==='spin'?22:29,v,mode==='spin'?100:mode==='thrust'?145:115)}}
  effect(hero.x+dir.x*range*.55,hero.y+dir.y*range*.55,range,mode==='spin'?'#c99cff':'#78dfc2',.22);attackLabel=mode==='slash'?'扇状斬り':mode==='thrust'?'直線突き':'全周回転';
 }else{
  let dirs=mode==='triple'?[-.25,0,.25]:[0],count=mode==='rapid'?2:dirs.length;
@@ -59,7 +69,7 @@ if(mode==='slash'||mode==='thrust'||mode==='spin'){
 }}
 function update(dt){
  time+=dt;hero.attackCd=Math.max(0,hero.attackCd-dt);hero.attackFlash=Math.max(0,hero.attackFlash-dt);roll.cooldown=Math.max(0,roll.cooldown-dt);hero.lock=Math.max(0,hero.lock-dt);
- let live=alive();if(!hero.target||hero.target.dead){hero.target=nearest();hero.lock=.5}else if(hero.lock<=0){let n=nearest();if(n&&dist(hero,n)<dist(hero,hero.target)*.72){hero.target=n;hero.lock=.5}}
+ let live=alive();if(!isTargetable(hero.target)){hero.target=nearest();hero.lock=.5}else if(hero.lock<=0){let n=nearest();if(n&&dist(hero,n)<dist(hero,hero.target)*.72){hero.target=n;hero.lock=.5}}
  let t=hero.target,d=t?dist(hero,t):999,away=t?norm(hero.x-t.x,hero.y-t.y):{x:0,y:0},desired={x:0,y:0},state='待機',max=100;
  if(style==='melee'){
   if(t){
@@ -85,8 +95,8 @@ function update(dt){
    // Only a genuine multi-enemy encirclement can trigger a roll; never chain against one nearby target.
    if(t&&roll.cooldown<=0&&!roll.usedThisEncounter&&close.length>=4){
     let cx=0,cy=0;close.forEach(e=>{cx+=e.x;cy+=e.y});cx/=close.length;cy/=close.length;
-    let dir=norm(hero.x-cx,hero.y-cy);
-    if(!Number.isFinite(dir.x)||!Number.isFinite(dir.y))dir=away;
+    let dir=len(hero.x-cx,hero.y-cy)>1?norm(hero.x-cx,hero.y-cy):away;
+    if(len(dir.x,dir.y)<.01)dir={x:Math.cos(hero.angle+Math.PI),y:Math.sin(hero.angle+Math.PI)};
     roll.dx=dir.x;roll.dy=dir.y;roll.active=.34;roll.cooldown=8.0;roll.usedThisEncounter=true;desired=dir;state='包囲から緊急離脱';max=520;
    }else if(t){
     // Ranged combat is a moving firing stance: maintain distance while strafing.
@@ -102,8 +112,9 @@ function update(dt){
  if(t){let a=targetAngle(t),df=angleDiff(a,hero.angle);hero.angle+=df*(1-Math.exp(-dt*12))}
  if(!(style==='ranged'&&roll.active>0)){let bx=hero.x<68?(68-hero.x)/68:hero.x>W-68?-(hero.x-W+68)/68:0,by=hero.y<68?(68-hero.y)/68:hero.y>H-68?-(hero.y-H+68)/68:0;desired.x+=bx*1.8;desired.y+=by*1.8}
  let v=norm(desired.x,desired.y),k=1-Math.exp(-dt*(style==='ranged'&&roll.active>0?18:style==='melee'?7:3.4));hero.vx+=(v.x*max*+$('speed').value-hero.vx)*k;hero.vy+=(v.y*max*+$('speed').value-hero.vy)*k;
- if(len(hero.vx,hero.vy)>8){let a=Math.atan2(hero.vy,hero.vx),df=angleDiff(a,hero.angle);turn=Math.abs(df)}
  hero.x=clamp(hero.x+hero.vx*dt,28,W-28);hero.y=clamp(hero.y+hero.vy*dt,28,H-28);
+ // Snapshot enemy positions so separation steering is symmetric and independent of update order.
+ const enemyPositions=new Map(live.map(e=>[e,{x:e.x,y:e.y}]));
  // Enemy movement archetypes. Telegraphs are visible before high-speed actions.
  for(let e of live){
   let dx=hero.x-e.x,dy=hero.y-e.y,q=len(dx,dy),toHero=norm(dx,dy),side={x:-toHero.y*e.orbitDir,y:toHero.x*e.orbitDir};
@@ -130,7 +141,10 @@ function update(dt){
    else{wish=toHero;speed=q>220?30:0}
   }
   else if(e.kind==='kiter'){wish=q<175?{x:-toHero.x,y:-toHero.y}:q>235?toHero:side;speed=68}
-  else if(e.kind==='orbit'){wish={x:toHero.x*.25+side.x*.97,y:toHero.y*.25+side.y*.97};speed=q>240?100:75}
+  else if(e.kind==='orbit'){
+   let radial=q<145?{x:-toHero.x,y:-toHero.y}:q>210?toHero:{x:0,y:0};
+   wish={x:radial.x*.85+side.x*.8,y:radial.y*.85+side.y*.8};speed=88;
+  }
   else if(e.kind==='ambush'){wish=q>205?toHero:q<145?{x:-toHero.x,y:-toHero.y}:{x:0,y:0};speed=34}
   else if(e.kind==='leaper'){
    if(e.phase==='move'&&q<310&&e.aiTime<=0){e.phase='windup';e.phaseTime=.62;e.aiTime=3.7;e.dashX=toHero.x;e.dashY=toHero.y;effect(e.x,e.y,23,'#ff9d73',.25)}
@@ -144,7 +158,8 @@ function update(dt){
    let forward={x:Math.cos(hero.angle),y:Math.sin(hero.angle)};
    let rear={x:hero.x-forward.x*145-forward.y*75*e.orbitDir,y:hero.y-forward.y*145+forward.x*75*e.orbitDir};
    let toRear=norm(rear.x-e.x,rear.y-e.y);
-   wish=q<95?side:toRear;speed=q>100?108:72;
+   let flankSide={x:-toRear.y*e.orbitDir,y:toRear.x*e.orbitDir};
+   wish=q<75?side:{x:toRear.x*.82+flankSide.x*.35,y:toRear.y*.82+flankSide.y*.35};speed=q>95?112:76;
   }
   else if(e.kind==='burrow'){
    if(e.phase==='move'&&e.aiTime<=0&&q<285){e.phase='burrow';e.phaseTime=.72;e.aiTime=4.8+Math.random()*1.2;e.burrowX=e.x;e.burrowY=e.y;effect(e.x,e.y,24,'#8ed3a8',.28)}
@@ -158,13 +173,17 @@ function update(dt){
   }
   // Separation steering prevents enemies from collapsing into one pile.
   let sep={x:0,y:0};
-  for(let other of live){if(other===e||other.dead)continue;let ox=e.x-other.x,oy=e.y-other.y,od=len(ox,oy);if(od>0&&od<48){let push=(48-od)/48;sep.x+=ox/od*push;sep.y+=oy/od*push}}
-  if(q<38){sep.x-=toHero.x*(38-q)/38;sep.y-=toHero.y*(38-q)/38}
+  const ep=enemyPositions.get(e);
+  for(let other of live){if(other===e||other.dead)continue;const op=enemyPositions.get(other);let ox=ep.x-op.x,oy=ep.y-op.y,od=len(ox,oy);if(od>0&&od<54){let push=(54-od)/54;sep.x+=ox/od*push;sep.y+=oy/od*push}}
+  if(q<40){sep.x-=toHero.x*(40-q)/40;sep.y-=toHero.y*(40-q)/40}
   let steer=norm(wish.x+sep.x*1.9,wish.y+sep.y*1.9);
   let z=1-Math.exp(-dt*(['charger','leaper'].includes(e.kind)&&['dash','leap'].includes(e.phase)?9:3.0));
   e.vx+=(steer.x*speed-e.vx)*z;e.vy+=(steer.y*speed-e.vy)*z;
   e.x=clamp(e.x+e.vx*dt,22,W-22);e.y=clamp(e.y+e.vy*dt,22,H-22);e.flash=Math.max(0,e.flash-dt);
  }
+ // Refresh live geometry after movement; attack decisions must not use last frame's distance.
+ if(t&&!isTargetable(t)){hero.target=nearest();t=hero.target}
+ if(t){d=dist(hero,t);away=norm(hero.x-t.x,hero.y-t.y)}
  // Automatic attacks. Each style has a distinct preferred range.
  if(t&&hero.attackCd<=0&&!(style==='ranged'&&roll.active>0)){
   let mode=attackMode(),melee=['slash','thrust','spin'].includes(mode);
@@ -172,7 +191,7 @@ function update(dt){
   if(d<=range && (style!=='melee'||d<=125)){fire();hero.attackCd=mode==='rapid'?.32:mode==='spin'?.78:melee?.58:.48;hero.attackFlash=.2}
  }
  // Projectiles
- for(let p of projectiles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;for(let e of enemies){if(!e.dead&&dist(p,e)<e.r+p.r+5){damage(e,p.damage,norm(p.vx,p.vy),p.knock);p.life=0;effect(p.x,p.y,15,'#f5d76e',.16);break}}}
+ for(let p of projectiles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;for(let e of enemies){if(isTargetable(e)&&dist(p,e)<e.r+p.r+5){damage(e,p.damage,norm(p.vx,p.vy),p.knock);p.life=0;effect(p.x,p.y,15,'#f5d76e',.16);break}}}
  projectiles=projectiles.filter(p=>p.life>0&&p.x>0&&p.x<W&&p.y>0&&p.y<H);
  for(let fx of effects)fx.life-=dt;effects=effects.filter(x=>x.life>0);
  // Respawn keeps the arena populated for repeatable observation.
@@ -180,6 +199,7 @@ function update(dt){
  $('sStyle').textContent=names[style];$('sAttack').textContent=attackLabel+' / '+state;$('sDistance').textContent=t?Math.round(d)+' px':'-';$('sKills').textContent=kills;$('sHits').textContent=hits;$('sAlive').textContent=live.length;
  $('sRoll').textContent=roll.usedThisEncounter?'使用済み'+(roll.cooldown>0?' / '+roll.cooldown.toFixed(1)+'秒':''):'未使用';
  let mix=enemyKinds.map(k=>{let n=live.filter(e=>e.kind===k).length;return n?enemyNames[k]+n:null}).filter(Boolean);$('sEnemyMix').textContent=mix.join('・')||'-';
+ $('sTargetAI').textContent=t?enemyNames[t.kind]+(t.phase&&t.phase!=='move'?' / '+({windup:'予兆',dash:'突進中',leap:'跳躍中',recover:'硬直',vanish:'転移中',arrive:'出現',burrow:'潜行中',emerge:'出現直後'}[t.phase]||''):''):'-' ;
  $('description').textContent=style==='melee'?'敵集団へ接近し、近接攻撃で複数体を巻き込む。敵同士の押し合いとノックバックで突破口が生まれるか確認。':style==='ranged'?'射程を保って横移動しながら射撃。ロールは4体以上に包囲されたときだけ、遭遇中1回発動する。':style==='mobile'?'敵の側面へ回り込みながら攻撃。追跡・周回・背後取りの位置関係を確認。':'中央の防衛位置を維持して迎撃。敵の接近方向と押し戻しを確認。';
 }
 function draw(){
