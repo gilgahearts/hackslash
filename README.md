@@ -19,7 +19,7 @@
 
 | ドキュメント | 内容 |
 |---|---|
-| [ローグライト設計・実装ガイド](docs/roguelike-design-integration.md) | 敵AI、Wave構成、ラン状態、RNG再現性、装備管理、死亡後の再挑戦と検証方針 |
+| [設計方針の再整理（2026-12-30）](docs/design-direction-update-2026-12.md) | 技術基盤・戦闘システム・ゲーム体験の3層整理、実装優先順位、ビルド評価軸、Phase0ログ方針 |\n| [ローグライト設計・実装ガイド](docs/roguelike-design-integration.md) | 敵AI、Wave構成、ラン状態、RNG再現性、装備管理、死亡後の再挑戦と検証方針 |
 
 ## ゲーム本体の試作
 
