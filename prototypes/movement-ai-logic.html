@@ -2,7 +2,7 @@
 <html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>主砲ハクスラ 戦闘・移動AI試作</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#101722;color:#eaf1f8;font:14px/1.5 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:14px}h1{font-size:20px}p,.hint{color:#9eb0c3}button,select,input{background:#25364a;color:#eaf1f8;border:1px solid #496078;border-radius:8px;padding:8px 10px;font:inherit}button{cursor:pointer}.bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center}.active{background:#236454;border-color:#75d5bd}label{display:inline-flex;gap:6px;align-items:center}.check{padding:7px 10px;background:#192535;border-radius:8px}canvas{width:100%;height:auto;background:#0c1420;border:1px solid #34465c;border-radius:12px;display:block}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:9px}.stat{background:#192535;padding:8px;border-radius:8px;min-width:0}.stat b{display:block;color:#9eb0c3;font-size:11px}.stat span{font-variant-numeric:tabular-nums}.panel{background:#192535;border:1px solid #34465c;border-radius:10px;padding:12px;margin-top:10px}.small{font-size:12px;color:#9eb0c3}@media(max-width:650px){.stats{grid-template-columns:repeat(2,1fr)}main{padding:9px}h1{font-size:18px}}
+*{box-sizing:border-box}body{margin:0;background:#101722;color:#eaf1f8;font:14px/1.5 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:14px}h1{font-size:20px}p,.hint{color:#9eb0c3}button,select,input{background:#25364a;color:#eaf1f8;border:1px solid #496078;border-radius:8px;padding:8px 10px;font:inherit}button{cursor:pointer}.bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center}.active{background:#236454;border-color:#75d5bd}label{display:inline-flex;gap:6px;align-items:center}.check{padding:7px 10px;background:#192535;border-radius:8px}canvas{width:100%;height:auto;background:#0c1420;border:1px solid #34465c;border-radius:12px;display:block}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:9px}.stat{background:#192535;padding:8px;border-radius:8px;min-width:0}.stat b{display:block;color:#9eb0c3;font-size:11px}.stat span{font-variant-numeric:tabular-nums}.panel{background:#192535;border:1px solid #34465c;border-radius:10px;padding:12px;margin-top:10px}.small{font-size:12px;color:#9eb0c3}@media(max-width:650px){.stats{grid-template-columns:repeat(2,1fr)}main{padding:9px}h1{font-size:18px}}
 </style><main>
 <h1>主砲ハクスラ：戦闘・移動AI試作</h1>
 <p>移動スタイルと攻撃方式を組み合わせ、攻撃・撃破・ノックバックが戦場に与える影響を確認する試作です。</p>
@@ -27,7 +27,7 @@
 <div class="stat"><b>敵AI内訳</b><span id="sEnemyMix">-</span></div>
 <div class="stat"><b>注目中の敵</b><span id="sTargetAI">-</span></div>
 </div>
-<div class="panel"><b>試すポイント</b><p id="description">近接は敵集団へ突進して扇状斬り。ノックバックをON/OFFして、敵を押し広げながら戦えるか比較します。</p><p class="small">敵AI：追跡／ワープ／突進／引き撃ち／周回／待ち伏せ／跳躍／背後取り／潜行奇襲。色と予兆表示で行動を見分けられます。敵同士も押し合い、同じ場所に重なりにくくしています。</p></div>
+<div class="panel"><b>試すポイント</b><p id="description">近接は敵集団へ突進して扇状斬り。ノックバックをON/OFFして、敵を押し広げながら戦えるか比較します。</p><p class="small">敵AI：追跡（接近）／ワープ（背後へ転移）／突進（予兆後に直進）／引き撃ち（距離維持）／周回（側面を回る）／待ち伏せ（間合い維持）／跳躍（飛び込み）／背後取り（主人公の後方へ移動）／潜行（姿を隠して接近）。ロールは4体以上の包囲で遭遇中1回。敵同士は押し合い、潜行・転移中は攻撃対象になりません。</p></div>
 </main><script>
 (()=>{
 const c=document.querySelector('#arena'),g=c.getContext('2d'),W=900,H=600,$=id=>document.getElementById(id);
@@ -81,9 +81,10 @@ function update(dt){
   }
  }
  else if(style==='ranged'){
-  let close=live.filter(e=>dist(hero,e)<105);
-  // A roll is allowed once per encounter. Rearm only after every enemy stays far away for 2.5s.
-  const allClear=live.length>0&&live.every(e=>dist(hero,e)>280);
+  let visibleEnemies=live.filter(isTargetable);
+  let close=visibleEnemies.filter(e=>dist(hero,e)<105);
+  // A roll is allowed once per encounter. Rearm only after all visible enemies stay far away for 2.5s.
+  const allClear=visibleEnemies.length>0&&visibleEnemies.every(e=>dist(hero,e)>280);
   roll.clearTime=allClear?roll.clearTime+dt:0;
   if(roll.clearTime>=2.5){roll.usedThisEncounter=false;roll.clearTime=0}
   if(roll.active>0){
@@ -122,7 +123,7 @@ function update(dt){
   e.aiTime-=dt;e.phaseTime=Math.max(0,e.phaseTime-dt);
   if(e.kind==='chase'){wish=toHero;speed=q>58?42:0}
   else if(e.kind==='warp'){
-   if(e.phase==='move'&&e.aiTime<=0){e.phase='vanish';e.phaseTime=.32;e.aiTime=4.2+Math.random()*1.2;effect(e.x,e.y,24,'#bd91ff',.3)}
+   if(e.phase==='move'&&e.aiTime<=0){e.phase='vanish';e.phaseTime=.32;e.aiTime=4.2+Math.random()*1.2;e.vx=e.vy=0;effect(e.x,e.y,24,'#bd91ff',.3)}
    if(e.phase==='vanish'&&e.phaseTime<=0){
     // Prefer the hero's rear quarter so the teleport changes the engagement angle.
     let a=hero.angle+Math.PI+(Math.random()-.5)*1.25,r=135+Math.random()*55;
@@ -162,7 +163,7 @@ function update(dt){
    wish=q<75?side:{x:toRear.x*.82+flankSide.x*.35,y:toRear.y*.82+flankSide.y*.35};speed=q>95?112:76;
   }
   else if(e.kind==='burrow'){
-   if(e.phase==='move'&&e.aiTime<=0&&q<285){e.phase='burrow';e.phaseTime=.72;e.aiTime=4.8+Math.random()*1.2;e.burrowX=e.x;e.burrowY=e.y;effect(e.x,e.y,24,'#8ed3a8',.28)}
+   if(e.phase==='move'&&e.aiTime<=0&&q<285){e.phase='burrow';e.phaseTime=.72;e.aiTime=4.8+Math.random()*1.2;e.burrowX=e.x;e.burrowY=e.y;e.vx=e.vy=0;effect(e.x,e.y,24,'#8ed3a8',.28)}
    if(e.phase==='burrow'&&e.phaseTime<=0){
     let a=Math.atan2(hero.y-e.y,hero.x-e.x)+(Math.random()-.5)*1.1,r=105+Math.random()*45;
     e.x=clamp(hero.x+Math.cos(a)*r,42,W-42);e.y=clamp(hero.y+Math.sin(a)*r,42,H-42);
@@ -196,9 +197,10 @@ function update(dt){
  for(let fx of effects)fx.life-=dt;effects=effects.filter(x=>x.life>0);
  // Respawn keeps the arena populated for repeatable observation.
  for(let e of enemies)if(e.dead){e.respawn=(e.respawn||1.8)-dt;if(e.respawn<=0){spawnEnemy(e);delete e.respawn}}
- $('sStyle').textContent=names[style];$('sAttack').textContent=attackLabel+' / '+state;$('sDistance').textContent=t?Math.round(d)+' px':'-';$('sKills').textContent=kills;$('sHits').textContent=hits;$('sAlive').textContent=live.length;
+ const liveNow=alive();
+ $('sStyle').textContent=names[style];$('sAttack').textContent=attackLabel+' / '+state;$('sDistance').textContent=t?Math.round(d)+' px':'-';$('sKills').textContent=kills;$('sHits').textContent=hits;$('sAlive').textContent=liveNow.length;
  $('sRoll').textContent=roll.usedThisEncounter?'使用済み'+(roll.cooldown>0?' / '+roll.cooldown.toFixed(1)+'秒':''):'未使用';
- let mix=enemyKinds.map(k=>{let n=live.filter(e=>e.kind===k).length;return n?enemyNames[k]+n:null}).filter(Boolean);$('sEnemyMix').textContent=mix.join('・')||'-';
+ let mix=enemyKinds.map(k=>{let n=liveNow.filter(e=>e.kind===k).length;return n?enemyNames[k]+n:null}).filter(Boolean);$('sEnemyMix').textContent=mix.join('・')||'-';
  $('sTargetAI').textContent=t?enemyNames[t.kind]+(t.phase&&t.phase!=='move'?' / '+({windup:'予兆',dash:'突進中',leap:'跳躍中',recover:'硬直',vanish:'転移中',arrive:'出現',burrow:'潜行中',emerge:'出現直後'}[t.phase]||''):''):'-' ;
  $('description').textContent=style==='melee'?'敵集団へ接近し、近接攻撃で複数体を巻き込む。敵同士の押し合いとノックバックで突破口が生まれるか確認。':style==='ranged'?'射程を保って横移動しながら射撃。ロールは4体以上に包囲されたときだけ、遭遇中1回発動する。':style==='mobile'?'敵の側面へ回り込みながら攻撃。追跡・周回・背後取りの位置関係を確認。':'中央の防衛位置を維持して迎撃。敵の接近方向と押し戻しを確認。';
 }
