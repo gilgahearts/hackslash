@@ -5,6 +5,7 @@
 ## 一覧
 
 - [movement-ai-logic.html](./movement-ai-logic.html) — 近接突撃、遠距離維持、機動戦闘、定位置迎撃の移動AI比較
+- [arena-build-demo.html](./arena-build-demo.html) — アリーナ型自動戦闘、メイン移動AI、スキル範囲・連鎖、所持品、自動ラン目標のスマホ向け体験版
 
 ## 運用ルール
 
