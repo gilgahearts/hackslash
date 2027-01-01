@@ -19,7 +19,7 @@
 |---|---|
 | [Phase A：現状分析と全体設計](docs/phase-a-design.md) | 問題の根本原因、デザインシステム、画面設計、ロードマップ、決定済み事項 |
 | [設計方針の再整理（2026-12-30）](docs/design-direction-update-2026-12.md) | 技術基盤・戦闘システム・ゲーム体験の3層整理 |
-| [ローグライト設計・実装ガイド](docs/roguelike-design-integration.md) | 敵AI、Wave構成、ラン状態、RNG再現性、装備管理の検証方針 |
+| [ローグライト設計・実装ガイド](docs/roguelike-design-integration.md) | 敵AI、Wave構成、ラン状態、RNG再現性、装備管理の検証方針 |\n| [創発型ビルド・連鎖戦闘システム](docs/emergent-build-system/README.md) | 効果リンク、メタルール、連鎖戦闘、ビルド容量、成長設計の検討案 |
 
 ## 現在の範囲
 
