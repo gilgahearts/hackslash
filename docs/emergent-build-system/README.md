@@ -16,7 +16,7 @@
 | [system-overview.md](system-overview.md) | 設計思想、戦闘体験、システム全体像 |
 | [links-and-meta-rules.md](links-and-meta-rules.md) | 基本効果、通常リンク、メタルール、ユニークリンク |
 | [battle-resolution.md](battle-resolution.md) | イベント駆動の戦闘解決、因果ログ、決定論・安全制御 |
-| [trigger-system.md](trigger-system.md) | 基本イベント、条件判定、集計トリガー、再現性、50種のトリガープリセット |
+| [trigger-system.md](trigger-system.md) | 基本イベント、条件判定、集計トリガー、再現性、50種のトリガープリセット |\n| [action-point-system.md](action-point-system.md) | パーティ共有AP、消費・回復、優先順位、処理規則、ログ・テスト |
 | [progression-and-capacity.md](progression-and-capacity.md) | 序盤導入、成長、ビルド容量と枠制限 |
 | [open-questions.md](open-questions.md) | 未決事項、既存設計との整合・検証課題 |
 
