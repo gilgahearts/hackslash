@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  compareEquip, createInitialProfile, deriveBuild, equipItem, makeItem, salvageItem,
+  bundleItems, compareEquip, createInitialProfile, deriveBuild, equipItem, makeItem, salvageItem,
   toggleLock, unequipItem, validateProfile,
 } from './items';
 
@@ -77,6 +77,34 @@ describe('装備個体の不変条件', () => {
     const equipped = equipItem(shielded, { kind: 'skill', index: 2 }, shieldId);
     expect(equipped.ok).toBe(true);
     if (equipped.ok) expect(deriveBuild(equipped.profile).shieldReduction).toBeGreaterThan(0);
+  });
+
+  it('同種同レアリティは束ねられ、レアリティ違いは分かれ、個体総数が保存される', () => {
+    const items = [
+      makeItem('skill', 'chain', 'R', 'drop', [{ defId: 'chainPlus', value: 0.1, max: 0.2 }], 'b1'),
+      makeItem('skill', 'chain', 'R', 'drop', [{ defId: 'chainPlus', value: 0.2, max: 0.25 }], 'b2'),
+      makeItem('skill', 'chain', 'SR', 'drop', [], 'b3'),
+      makeItem('skill', 'split', 'R', 'drop', [], 'b4'),
+      makeItem('main', 'melee', 'R', 'drop', [], 'b5'),
+    ];
+    items[0].locked = true;
+    items[1].level = 3;
+    const bundles = bundleItems(items);
+    expect(bundles.reduce((sum, b) => sum + b.count, 0)).toBe(items.length);
+    expect(bundles.flatMap((b) => b.items.map((i) => i.id)).sort()).toEqual(['b1', 'b2', 'b3', 'b4', 'b5']);
+    // レアリティ降順が先頭
+    expect(bundles[0].rarity).toBe('SR');
+    const chainR = bundles.find((b) => b.key === 'skill:chain:R')!;
+    expect(chainR.count).toBe(2);
+    expect(chainR.lockedCount).toBe(1);
+    expect(chainR.levelMin).toBe(1);
+    expect(chainR.levelMax).toBe(3);
+    expect(chainR.appendixBest).toEqual([{ defId: 'chainPlus', value: 0.2 }]);
+    // 束内の先頭はアペンディクス合計の良い個体
+    expect(chainR.items[0].id).toBe('b2');
+    // 同レア内はメインがスキルより先
+    const rBundles = bundles.filter((b) => b.rarity === 'R');
+    expect(rBundles[0].kind).toBe('main');
   });
 
   it('メイン比較で差分が0にならない', () => {

@@ -1,5 +1,5 @@
 import {
-  APPENDIX_DEFS, MAIN_DEFS, RARITY_MULTIPLIER, RARITY_SALVAGE, SKILL_DEFS, defOf,
+  APPENDIX_DEFS, MAIN_DEFS, RARITIES, RARITY_MULTIPLIER, RARITY_SALVAGE, SKILL_DEFS, defOf,
   type ItemKind, type MainDef, type Rarity, type SkillDef,
 } from '../data/definitions';
 
@@ -16,6 +16,7 @@ export interface ProfileState {
   materials: number;
   discovered: string[];
   progress: { ground: string; layer: number; bestLayer: number };
+  metaPresetId?: string;
 }
 export type SlotRef = { kind: 'main' } | { kind: 'sub' } | { kind: 'skill'; index: number };
 export type TxResult<T = ProfileState> = { ok: true; profile: T; gained?: number; removed?: ItemInstance } | { ok: false; error: string };
@@ -50,6 +51,7 @@ export function createInitialProfile(): ProfileState {
     materials: 0,
     discovered: ['melee', 'ranged', 'mobile', 'anchor', 'split', 'chain', 'pierce', 'blast', 'shield'],
     progress: { ground: '羽根草原', layer: 1, bestLayer: 1 },
+    metaPresetId: 'meta-chain',
   };
 }
 
@@ -251,6 +253,77 @@ export function deriveBuild(profile: ProfileState): BuildStats {
 }
 function clampAxis(v: number): number { return Math.max(0, Math.min(100, Math.round(v))); }
 
+export interface ItemBundle {
+  key: string;
+  kind: ItemKind;
+  defId: string;
+  rarity: Rarity;
+  items: ItemInstance[];
+  count: number;
+  levelMin: number;
+  levelMax: number;
+  lockedCount: number;
+  newCount: number;
+  // アペンディクス種別ごとの最良値。束の代表情報として出す。
+  appendixBest: { defId: string; value: number }[];
+}
+
+const KIND_ORDER: Record<ItemKind, number> = { main: 0, sub: 1, skill: 2 };
+function defOrder(kind: ItemKind, defId: string): number {
+  const keys = kind === 'main' ? Object.keys(MAIN_DEFS) : kind === 'skill' ? Object.keys(SKILL_DEFS) : [];
+  const index = keys.indexOf(defId);
+  return index === -1 ? keys.length : index;
+}
+function appendixTotal(item: ItemInstance): number {
+  return item.appendices.reduce((sum, a) => sum + a.value, 0);
+}
+
+// 所持品の束表示。kind + defId + rarity で束ねるが、個体は同一視しない。
+// 装備・素材化は必ず個体単位のトランザクションを通すこと。
+export function bundleItems(items: ItemInstance[]): ItemBundle[] {
+  const groups = new Map<string, ItemInstance[]>();
+  for (const item of items) {
+    const key = `${item.kind}:${item.defId}:${item.rarity}`;
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  const bundles: ItemBundle[] = [];
+  for (const [key, group] of groups) {
+    const sorted = [...group].sort((a, b) =>
+      appendixTotal(b) - appendixTotal(a)
+      || b.level - a.level
+      || Number(b.locked) - Number(a.locked)
+      || a.id.localeCompare(b.id));
+    const best = new Map<string, number>();
+    for (const item of sorted) {
+      for (const a of item.appendices) {
+        if ((best.get(a.defId) ?? 0) < a.value) best.set(a.defId, a.value);
+      }
+    }
+    bundles.push({
+      key,
+      kind: sorted[0].kind,
+      defId: sorted[0].defId,
+      rarity: sorted[0].rarity,
+      items: sorted,
+      count: sorted.length,
+      levelMin: Math.min(...sorted.map((i) => i.level)),
+      levelMax: Math.max(...sorted.map((i) => i.level)),
+      lockedCount: sorted.filter((i) => i.locked).length,
+      newCount: sorted.filter((i) => i.isNew).length,
+      appendixBest: [...best.entries()]
+        .map(([defId, value]) => ({ defId, value }))
+        .sort((a, b) => b.value - a.value || a.defId.localeCompare(b.defId)),
+    });
+  }
+  return bundles.sort((a, b) =>
+    RARITIES.indexOf(b.rarity) - RARITIES.indexOf(a.rarity)
+    || KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
+    || defOrder(a.kind, a.defId) - defOrder(b.kind, b.defId)
+    || a.key.localeCompare(b.key));
+}
+
 export function itemName(item: ItemInstance): string {
   return defOf(item.kind, item.defId)?.name ?? item.defId;
 }
@@ -259,8 +332,8 @@ export function effectLines(item: ItemInstance): string[] {
   const power = itemPower(item);
   if (item.kind === 'main') {
     const def = MAIN_DEFS[item.defId];
-    lines.push(`移動: ${movementLabel(def.movement)} / 攻撃形: ${shapeLabel(def.shape)}`);
-    lines.push(`威力 ${Math.round(def.damage * power)} / 射程 ${Math.round(def.range)} / 間隔 ${def.cooldown.toFixed(2)}秒`);
+    lines.push(`型: ${movementLabel(def.movement)} / 攻撃形: ${shapeLabel(def.shape)}（Uniqueリンク付き）`);
+    lines.push(`攻撃力 ${Math.round(def.damage * power)} / 特殊技: ${def.specialName}`);
     lines.push(`特殊: ${def.specialName}。${def.specialDesc}`);
   } else if (item.kind === 'skill') {
     const def = SKILL_DEFS[item.defId];

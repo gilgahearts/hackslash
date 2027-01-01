@@ -1,10 +1,12 @@
-import { APPENDIX_DEFS, ENEMY_DEFS, defOf, type AttackShape } from '../data/definitions';
+import { APPENDIX_DEFS, RARITIES, defOf, type AttackShape } from '../data/definitions';
 import {
-  addConfirmedItems, compareEquip, deriveBuild, effectLines, equipItem, equippedIds,
+  addConfirmedItems, bundleItems, compareEquip, deriveBuild, effectLines, equipItem, equippedIds,
   itemName, restoreSalvaged, salvageItem, slotItemId, slotLabel, toggleLock, unequipItem,
-  type BuildStats, type ItemInstance, type ProfileState, type SlotRef,
+  type BuildStats, type ItemBundle, type ItemInstance, type ProfileState, type SlotRef,
 } from '../domain/items';
-import { ARENA_SIZE, createRun, retreatRun, stepRun, type BattleEvent, type RunState } from '../battle/engine';
+import { createRun, retreatRun, stepRun, MAX_WAVE, type RunState } from '../combat/run';
+import { deriveBuildLinks, META_PRESETS } from '../combat/links';
+import type { CombatEvent, Unit } from '../combat/types';
 import { Autosaver, initializeAfterCorrupt, loadSave, type StorageLike } from '../persistence/save';
 
 type Screen = 'base' | 'build' | 'candidate' | 'compare' | 'bag' | 'battle' | 'result' | 'corrupt';
@@ -71,18 +73,21 @@ export class App {
   private compareReturn: Screen = 'candidate';
   private bagKind: 'main' | 'skill' = 'skill';
   private selectedBagId: string | null = null;
+  private selectedBundleKey: string | null = null;
   private confirmSalvageId: string | null = null;
   private undoSalvage: { item: ItemInstance; gained: number } | null = null;
   private toastText = '';
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private run: RunState | null = null;
   private runBuild: BuildStats | null = null;
-  private speed = 1;
+  private speed = 2;
   private paused = false;
   private confirmRetreat = false;
   private raf = 0;
   private lastTs = 0;
-  private accumulator = 0;
+  private logMode: 'important' | 'all' = 'important';
+  private lastWave = 1;
+  private lastDomUpdate = 0;
   private resultApplied = false;
 
   constructor(root: HTMLElement, storage: StorageLike = window.localStorage) {
@@ -202,7 +207,7 @@ export class App {
     <section class="panel hero-card">
       ${birdSvg()}
       <h2>${esc(build.mainDef.name)}</h2>
-      <p class="muted">${esc(build.chainDescription.join(' → '))}</p>
+      <p class="muted">${esc(build.chainDescription.join(' / '))}</p>
       ${shapeDiagram(build.mainDef.shape, build.mainDef.color)}
       <p>${esc(p.ground)} ${p.layer}層 / 素材 ${this.profile.materials}${newCount ? ` / 未確認ドロップ ${newCount}個` : ''}</p>
       <div class="layer-picker" style="justify-content:center">${layers.map((layer) => `<button data-action="layer" data-layer="${layer}" class="${layer === p.layer ? 'on' : ''}">${layer}層</button>`).join('')}</div>
@@ -214,7 +219,7 @@ export class App {
         <button data-action="tab" data-screen="build">ビルドを直す</button>
         <button data-action="tab" data-screen="bag">所持品を見る</button>
       </div>
-      <p class="muted">出撃は3Wave。Waveを終えるとドロップが確定し、ボスを倒すと全て確定します。倒れると未確定ドロップを失います。</p>
+      <p class="muted">出撃は3WaveのATB戦闘。味方2ユニットと敵が同じ時間軸で行動し、リンク効果は共有APを消費します。Waveを終えるとドロップが確定し、倒れると未確定ドロップを失います。</p>
     </section>`;
   }
 
@@ -229,15 +234,48 @@ export class App {
     return `
     <section class="panel stack">
       <h2>ビルド</h2>
-      <p class="muted">${esc(build.chainDescription.join(' → '))}</p>
+      <p class="muted">${esc(build.chainDescription.join(' / '))}</p>
       ${shapeDiagram(build.mainDef.shape, build.mainDef.color)}
       ${this.axesHtml(build)}
-      <p class="muted">威力 ${Math.round(build.damage)} / 射程 ${Math.round(build.range)} / 間隔 ${build.cooldown.toFixed(2)}秒 / 連鎖 ${build.chainCount}回 / 被ダメージ軽減 ${Math.round(build.shieldReduction * 100)}%</p>
+      <p class="muted">ほよ攻撃力 ${Math.round(build.damage)} / 攻撃形 ${esc(build.mainDef.shape)} / 連鎖伝播 ${build.chainCount}体 / 被ダメージ軽減 ${Math.round(build.shieldReduction * 100)}%</p>
     </section>
     <section class="stack">
       ${this.itemCard(mainItem, { label: 'メイン枠', action: 'slot-main', chevron: true, main: true })}
       <div class="grid2">${skillSlots}</div>
       <p class="muted">枠をタップすると候補が出ます。候補を選ぶと、現在との比較を見てから装備できます。</p>
+    </section>
+    ${this.linksHtml(build)}`;
+  }
+
+  private linksHtml(build: BuildStats): string {
+    const derived = deriveBuildLinks(build, this.profile.metaPresetId ?? 'meta-chain');
+    const tierLabel = { generic: 'Generic', special: 'Special', unique: 'Unique', meta: 'Meta' } as const;
+    const linkCard = (name: string, tier: string, cost: number, desc: string, disabledReason?: string) => `
+      <div class="link-card ${disabledReason ? 'link-disabled' : ''}">
+        <div class="link-head"><span class="link-tier link-tier-${tier}">${tierLabel[tier as keyof typeof tierLabel] ?? tier}</span>
+        <b>${esc(name)}</b><span class="link-cost">容量 ${cost}</span></div>
+        <p>${esc(desc)}</p>
+        ${disabledReason ? `<p class="link-reason">無効: ${esc(disabledReason)}</p>` : ''}
+      </div>`;
+    const equipped = derived.links.filter((l) => l.capacityCost > 0);
+    const innate = derived.links.filter((l) => l.capacityCost === 0);
+    return `<section class="panel stack">
+      <h2>リンクとメタルール</h2>
+      <p class="muted">容量 ${derived.capacityUsed} / ${derived.capacity.capacity}（${derived.capacity.name}）・Unique ${derived.uniqueUsed}/${derived.capacity.uniqueSlots}・Meta ${derived.metaUsed}/${derived.capacity.metaSlots}。装備スキルがリンクに、メインがUniqueリンクになります。</p>
+      <div class="meter"><i style="width:${Math.min(100, derived.capacityUsed / derived.capacity.capacity * 100)}%"></i></div>
+      ${equipped.map((l) => linkCard(l.name, l.tier, l.capacityCost, l.desc)).join('')}
+      ${derived.disabledLinks.map((d) => linkCard(d.link.name, d.link.tier, d.link.capacityCost, d.link.desc, d.reason)).join('')}
+      ${derived.metaRules.map((m) => linkCard(m.name, 'meta', m.capacityCost, m.desc)).join('')}
+      ${derived.disabledMeta.map((d) => linkCard(d.meta.name, 'meta', d.meta.capacityCost, d.meta.desc, d.reason)).join('')}
+      <h3>メタルール選択（1枠）</h3>
+      <div class="stack">${META_PRESETS.map((m) => `
+        <button class="meta-choice ${(this.profile.metaPresetId ?? 'meta-chain') === m.id ? 'on' : ''}" data-action="meta-preset" data-id="${m.id}">
+          <b>${esc(m.name)}</b> 容量${m.capacityCost}<small>${esc(m.desc)}</small>
+        </button>`).join('')}
+      </div>
+      <h3>味方固有リンク（容量外）</h3>
+      ${innate.map((l) => linkCard(l.name, l.tier, 0, l.desc)).join('')}
+      <p class="muted">編成はほよと羽根の相棒の2ユニット。APはパーティ共有で、通常攻撃は無料、リンク効果がAPを消費します。</p>
     </section>`;
   }
 
@@ -247,7 +285,7 @@ export class App {
     const candidates = this.profile.bag
       .map((id) => this.profile.items[id])
       .filter((item) => item.kind === slot.kind)
-      .sort((a, b) => Number(b.isNew) - Number(a.isNew));
+      .sort((a, b) => RARITIES.indexOf(b.rarity) - RARITIES.indexOf(a.rarity) || Number(b.isNew) - Number(a.isNew));
     return `
     <button class="back-button" data-action="back-build">← ビルドへ戻る</button>
     <section class="panel stack">
@@ -286,11 +324,40 @@ export class App {
     </section>`;
   }
 
+  private bundleCard(bundle: ItemBundle): string {
+    const def = defOf(bundle.kind, bundle.defId);
+    const representative = bundle.items[0];
+    const badges = [
+      bundle.newCount ? `<span class="badge badge-new">NEW ${bundle.newCount}</span>` : '',
+      bundle.lockedCount ? `<span class="badge badge-lock">保護 ${bundle.lockedCount}</span>` : '',
+    ].join('');
+    const levelText = bundle.levelMin === bundle.levelMax ? `Lv${bundle.levelMax}` : `Lv${bundle.levelMin}〜${bundle.levelMax}`;
+    const appendixText = bundle.appendixBest.length
+      ? `最良: ${bundle.appendixBest.map((a) => `${APPENDIX_DEFS[a.defId]?.name ?? a.defId} ${Math.round(a.value * 100)}%`).join(' / ')}`
+      : 'アペンディクスなし';
+    const open = this.selectedBundleKey === bundle.key;
+    return `<button class="item-card rarity-${bundle.rarity}" data-action="bag-bundle" data-key="${bundle.key}">
+      <span class="icon-box">${iconSvg(def?.icon ?? 'ring', def?.color ?? '#888')}</span>
+      <span>
+        <span class="rarity-tag rarity-tag-${bundle.rarity}">${bundle.rarity}</span>
+        <span class="item-name">${esc(itemName(representative))}</span>
+        <span class="badge badge-count">×${bundle.count}</span>${badges}
+        <small>${levelText} / ${esc(appendixText)}</small>
+        <small>${esc(effectLines(representative)[0] ?? '')}</small>
+      </span>
+      <span class="chev">${open ? '⌄' : '›'}</span>
+    </button>
+    ${open ? `<div class="bundle-items stack">${bundle.items.map((item) => this.itemCard(item, { action: 'bag-item', chevron: true })).join('')}</div>` : ''}`;
+  }
+
   private bagHtml(): string {
-    const equipped = new Set(equippedIds(this.profile));
-    const items = Object.values(this.profile.items)
-      .filter((item) => item.kind === this.bagKind)
-      .sort((a, b) => Number(equipped.has(b.id)) - Number(equipped.has(a.id)) || Number(b.isNew) - Number(a.isNew));
+    const bagItems = this.profile.bag
+      .map((id) => this.profile.items[id])
+      .filter((item) => item && item.kind === this.bagKind);
+    const bundles = bundleItems(bagItems);
+    const equippedItems = equippedIds(this.profile)
+      .map((id) => this.profile.items[id])
+      .filter((item) => item && item.kind === this.bagKind);
     const selected = this.selectedBagId ? this.profile.items[this.selectedBagId] : null;
     return `
     <section class="panel stack">
@@ -299,10 +366,11 @@ export class App {
         <button data-action="bag-kind" data-kind="main" class="${this.bagKind === 'main' ? 'on' : ''}">メイン</button>
         <button data-action="bag-kind" data-kind="skill" class="${this.bagKind === 'skill' ? 'on' : ''}">スキル</button>
       </div>
-      <p class="muted">素材 ${this.profile.materials} / ${this.bagKind === 'main' ? 'メイン' : 'スキル'} ${items.length}個</p>
+      <p class="muted">素材 ${this.profile.materials} / ${this.bagKind === 'main' ? 'メイン' : 'スキル'} ${bagItems.length}個（${bundles.length}束）。同じ種類とレアリティは束ねて表示します。束をタップすると個体一覧が開きます。</p>
     </section>
+    ${equippedItems.length ? `<section class="stack"><h3>装備中</h3>${equippedItems.map((item) => this.itemCard(item, { action: 'bag-item', chevron: true })).join('')}</section>` : ''}
     <section class="stack">
-      ${items.map((item) => this.itemCard(item, { action: 'bag-item', chevron: true })).join('') || '<section class="panel"><p>まだありません。</p></section>'}
+      ${bundles.map((bundle) => this.bundleCard(bundle)).join('') || '<section class="panel"><p>まだありません。</p></section>'}
     </section>
     ${selected ? this.bagDetailHtml(selected) : ''}`;
   }
@@ -332,29 +400,24 @@ export class App {
     if (!this.run) {
       const p = this.profile.progress;
       const build = deriveBuild(this.profile);
+      const derived = deriveBuildLinks(build, this.profile.metaPresetId ?? 'meta-chain');
       return `<section class="panel stack">
         <h2>出撃</h2>
-        <p>${esc(p.ground)} ${p.layer}層。3Wave、最後はボスです。</p>
-        <p class="muted">現在のビルド: ${esc(build.chainDescription.join(' → '))}</p>
+        <p>${esc(p.ground)} ${p.layer}層。${MAX_WAVE}Wave、最後はボスです。ATBで味方2ユニットと敵が同じ時間軸で行動し、リンク効果は共有APを消費します。</p>
+        <p class="muted">現在のビルド: ${esc(derived.description.join(' / '))}</p>
+        <p class="muted">容量 ${derived.capacityUsed}/${derived.capacity.capacity}${derived.disabledLinks.length || derived.disabledMeta.length ? '（容量超過で無効なリンクがあります。ビルド画面で確認）' : ''}</p>
         ${this.axesHtml(build)}
         <button class="primary" data-action="sortie">出撃する</button>
         <button data-action="tab" data-screen="build">ビルドを直す</button>
       </section>`;
     }
     return `
-    <div class="battle-hud">
-      <div class="stat"><b>Wave</b><span id="hud-wave">1</span></div>
-      <div class="stat"><b>残り敵</b><span id="hud-enemies">0</span></div>
-      <div class="stat"><b>撃破</b><span id="hud-kills">0</span></div>
-      <div class="stat"><b>連鎖</b><span id="hud-chain">0</span></div>
-    </div>
-    <section class="panel stack" style="padding:12px">
-      <div class="row" style="align-items:center"><b style="flex:0 0 auto">HP</b><div class="hp-bar" style="flex:1"><i id="hud-hp" style="width:100%"></i></div><span id="hud-hp-num"></span></div>
-      <canvas id="arena" class="arena" width="${ARENA_SIZE}" height="${ARENA_SIZE}"></canvas>
-      <div class="row" style="align-items:center"><b style="flex:0 0 auto">特殊</b><div class="gauge-bar" style="flex:1"><i id="hud-gauge" style="width:0%"></i></div><span id="hud-pending" class="muted"></span></div>
+    <div id="battle-root"></div>
+    <section class="panel stack battle-controls-panel">
       <div class="battle-controls">
         <button data-action="pause">${this.paused ? '再開' : '一時停止'}</button>
         <button data-action="speed">速度 x${this.speed}</button>
+        <button data-action="log-mode">${this.logMode === 'important' ? 'ログ: 重要のみ' : 'ログ: 全部'}</button>
         ${this.confirmRetreat
           ? '<button class="danger" data-action="retreat-confirm">本当に撤退する</button>'
           : '<button data-action="retreat">撤退</button>'}
@@ -363,22 +426,178 @@ export class App {
     </section>`;
   }
 
+  private unitCard(unit: Unit, recentActorId: string | null): string {
+    const hpRatio = Math.max(0, unit.hp / unit.maxHp);
+    const atbRatio = Math.min(1, unit.atb / 1000);
+    const statusLabel: Record<string, string> = {
+      burn: '燃焼', poison: '毒', freeze: '凍結', shock: '感電', stun: 'スタン',
+      haste: '加速', slow: '減速', weaken: '弱体', vulnerable: '脆弱',
+    };
+    const rowLabel = ['前列', '中列', '後列'][unit.row] ?? '';
+    return `<div class="unit-card ${unit.side} ${unit.alive ? '' : 'dead'} ${recentActorId === unit.id ? 'acting' : ''}">
+      <div class="unit-head"><b>${esc(unit.name)}</b><span>${rowLabel}${unit.isSummon ? '・召喚' : ''}</span>
+      <span class="unit-hp-num">${Math.max(0, Math.ceil(unit.hp))}/${unit.maxHp}${unit.shield > 0 ? ` +盾${Math.round(unit.shield)}` : ''}</span></div>
+      <div class="hp-bar"><i style="width:${hpRatio * 100}%"></i></div>
+      <div class="atb-row"><span>ATB</span><div class="atb-bar"><i style="width:${atbRatio * 100}%"></i></div>
+      ${unit.side === 'party' && !unit.isSummon ? `<span>EN ${Math.round(unit.energy)}</span>` : ''}</div>
+      ${unit.statuses.length ? `<div class="status-chips">${unit.statuses.map((st) => `<span>${statusLabel[st.id] ?? st.id}${st.stacks > 1 ? ` x${st.stacks}` : ''}</span>`).join('')}</div>` : ''}
+    </div>`;
+  }
+
+  private formatEvent(event: CombatEvent): string | null {
+    const battle = this.run?.battle;
+    const nameOf = (id: string | null) => battle?.units.find((u) => u.id === id)?.name ?? id ?? '';
+    const statusName = (id: unknown) => ({
+      burn: '燃焼', poison: '毒', freeze: '凍結', shock: '感電', stun: 'スタン',
+      haste: '加速', slow: '減速', weaken: '弱体', vulnerable: '脆弱', pull: '引き寄せ',
+    } as Record<string, string>)[String(id)] ?? String(id);
+    const ruleName = (id: unknown) => {
+      const derived = this.run?.derived;
+      return derived?.links.find((l) => l.id === id)?.name
+        ?? derived?.metaRules.find((m) => m.id === id)?.name
+        ?? String(id);
+    };
+    const p = event.payload;
+    const indent = '　'.repeat(Math.min(4, Math.max(0, event.depth - 1)));
+    switch (event.eventType) {
+      case 'ActionStarted': return `${nameOf(event.actorId)} の行動`;
+      case 'AttackHit': return p['isCritical'] ? `${indent}${nameOf(event.actorId)} → ${nameOf(event.targetId)} クリティカル命中` : null;
+      case 'DamageDealt': {
+        const dmg = Number(p['damage'] ?? 0);
+        const absorbed = Number(p['shieldAbsorbed'] ?? 0);
+        if (dmg <= 0 && absorbed <= 0) return null;
+        return `${indent}${nameOf(event.targetId)} に ${dmg} ダメージ${absorbed ? `（盾吸収 ${absorbed}）` : ''}`;
+      }
+      case 'EnemyKilled': return `${indent}${nameOf(event.targetId)} を撃破`;
+      case 'UnitDied': return `${indent}${nameOf(event.targetId)} が倒れた`;
+      case 'TriggerActivated': return `${indent}トリガー: ${String(p['ruleName'] ?? '')}`;
+      case 'MetaRuleActivated': return `${indent}メタルール発動: ${String(p['ruleName'] ?? '')}`;
+      case 'RuleModified': return `${indent}ルール変更: ${ruleName(p['ruleId'])}`;
+      case 'EffectExecuted': return `${indent}効果: ${String(p['effectName'] ?? '')}${Number(p['apCost'] ?? 0) ? `（AP-${String(p['apCost'])}）` : ''}`;
+      case 'EffectFizzled': return `${indent}不発: ${String(p['effectName'] ?? '')}（${p['reason'] === 'insufficient_ap' ? 'AP不足' : p['reason'] === 'summon_limit' ? '召喚上限' : '対象不在'}）`;
+      case 'ApGained': return Number(p['apGained'] ?? 0) > 0 ? `${indent}AP +${String(p['apGained'])}（残り ${String(p['apAfter'])}）` : `${indent}AP獲得超過 ${String(p['apOverflow'])} 失効`;
+      case 'ApRoundStarted': return `APラウンド ${String(p['round'])} 開始（AP ${String(p['apAfter'])}）`;
+      case 'StatusApplied': return `${indent}${nameOf(event.targetId)} に ${statusName(p['statusId'])} 付与`;
+      case 'ShieldBroken': return `${indent}${nameOf(event.targetId)} のシールド破壊`;
+      case 'Healed': return Number(p['actualHealing'] ?? 0) > 0 ? `${indent}${nameOf(event.targetId)} を ${String(p['actualHealing'])} 回復` : null;
+      case 'SummonCreated': return `${indent}${String(p['summonName'] ?? '召喚体')} を召喚`;
+      case 'SummonDestroyed': return `${indent}${nameOf(event.targetId)} が消滅`;
+      case 'ChainStopped': return `${indent}連鎖停止（${String(p['reason'] ?? '')}）`;
+      case 'WaveStarted': return `Wave ${String(p['wave'])} 開始`;
+      case 'BattleStarted': return '戦闘開始';
+      case 'EnemySpawned': return `${nameOf(event.targetId)} が出現`;
+      case 'ActionEnded': return `${nameOf(event.actorId)} の行動終了`;
+      case 'ApSpent': return `${indent}AP -${String(p['apCost'] ?? '')}（残り ${String(p['apAfter'] ?? '')}）`;
+      case 'EnergyGained': return `${indent}${nameOf(event.targetId)} エネルギー +${String(p['gained'] ?? '')}`;
+      case 'EnergySpent': return `${indent}${nameOf(event.targetId)} エネルギー -${String(p['spent'] ?? '')}`;
+      case 'StatusDamage': return `${indent}${nameOf(event.targetId)} が ${statusName(p['statusId'])} で継続ダメージ`;
+      case 'StatusRemoved': return `${indent}${nameOf(event.targetId)} の ${statusName(p['statusId'])} が解除`;
+      case 'StatusResisted': return `${indent}${nameOf(event.targetId)} は ${statusName(p['statusId'])} を無効化`;
+      case 'ShieldGained': return `${indent}${nameOf(event.targetId)} にシールド +${String(p['amount'] ?? '')}`;
+      case 'TriggerRejected': return `${indent}不成立: ${ruleName(p['ruleId'])}（${String(p['reason'] ?? '')}）`;
+      case 'ChainStarted': return '連鎖開始';
+      case 'ChainEnded': return `連鎖終了（イベント${String(p['eventCount'] ?? '')}件・最大深度${String(p['maxDepth'] ?? '')}）`;
+      case 'CriticalHit': return `${indent}${nameOf(event.actorId)} のクリティカル`;
+      case 'GuardRedirected': return `${indent}庇うが肩代わり`;
+      case 'ActionCancelled': return `${nameOf(event.actorId)} の行動が中断`;
+      case 'BattleEnded': return '戦闘終了';
+      default: return null;
+    }
+  }
+
+  private battleRootHtml(): string {
+    if (!this.run) return '';
+    const battle = this.run.battle;
+    const party = battle.units.filter((u) => u.side === 'party');
+    const enemies = battle.units.filter((u) => u.side === 'enemy');
+    const recentAction = [...battle.events].reverse().find((e) => e.eventType === 'ActionStarted');
+    const recentActorId = recentAction && battle.time - recentAction.simulationTime < 1.2 ? recentAction.actorId : null;
+    const apPips = Array.from({ length: battle.ap.max }, (_, i) =>
+      `<i class="${i < battle.ap.current ? 'on' : ''} ${i === battle.ap.base - 1 ? 'base-edge' : ''}"></i>`).join('');
+    const secondsToRound = Math.max(0, battle.ap.roundEndsAt - battle.time);
+    const important = new Set(['ActionStarted', 'DamageDealt', 'EnemyKilled', 'UnitDied', 'TriggerActivated', 'MetaRuleActivated', 'EffectExecuted', 'EffectFizzled', 'ApGained', 'ApRoundStarted', 'ShieldBroken', 'Healed', 'SummonCreated', 'ChainStopped', 'WaveStarted', 'RuleModified']);
+    const logEvents = battle.events
+      .filter((e) => this.logMode === 'all' || important.has(e.eventType))
+      .slice(-160)
+      .map((e) => this.formatEvent(e))
+      .filter((line): line is string => line !== null)
+      .slice(-40)
+      .reverse();
+    const analysis = battle.analysis;
+    return `
+    <div class="battle-hud">
+      <div class="stat"><b>Wave</b><span>${battle.wave} / ${MAX_WAVE}</span></div>
+      <div class="stat"><b>残り敵</b><span>${enemies.filter((u) => u.alive).length}</span></div>
+      <div class="stat"><b>撃破</b><span>${analysis.kills}</span></div>
+      <div class="stat"><b>最大連鎖深度</b><span>${analysis.maxChainDepth}</span></div>
+    </div>
+    <section class="panel stack battle-panel">
+      <div class="ap-row">
+        <b>共有AP ${battle.ap.current}/${battle.ap.max}</b>
+        <div class="ap-pips">${apPips}</div>
+        <span class="muted">R${battle.ap.round} 次まで ${secondsToRound.toFixed(1)}秒</span>
+      </div>
+      <h3>敵</h3>
+      <div class="unit-grid">${enemies.filter((u) => u.alive).map((u) => this.unitCard(u, recentActorId)).join('') || '<p class="muted">敵は全滅しています</p>'}</div>
+      ${enemies.some((u) => !u.alive) ? `<p class="muted">撃破済み: ${enemies.filter((u) => !u.alive).map((u) => esc(u.name)).join(' / ')}</p>` : ''}
+      <h3>味方</h3>
+      <div class="unit-grid party-grid">${party.map((u) => this.unitCard(u, recentActorId)).join('')}</div>
+      <p class="muted">未確定ドロップ ${this.run.pendingDrops.length}個 / 確定 ${this.run.confirmedDrops.length}個・素材 ${this.run.confirmedMaterials + this.run.pendingMaterials}</p>
+    </section>
+    <section class="panel stack">
+      <h3>戦闘ログ（新しい順）</h3>
+      <div class="battle-log">${logEvents.map((line) => `<div>${esc(line)}</div>`).join('') || '<div class="muted">まだ何も起きていません</div>'}</div>
+    </section>`;
+  }
+
   private resultHtml(): string {
     const result = this.run?.result;
-    if (!result) return '<section class="panel"><p>結果がありません。</p></section>';
+    if (!result || !this.run) return '<section class="panel"><p>結果がありません。</p></section>';
     const outcome = result.outcome === 'victory' ? 'ボス撃破' : result.outcome === 'defeat' ? '倒れた' : '撤退した';
     const verdict = (item: ItemInstance): string => {
       if (item.rarity === 'SR' || item.rarity === 'SSR' || item.rarity === 'L') return '更新候補';
       const sameCount = Object.values(this.profile.items).filter((i) => i.defId === item.defId).length;
       return sameCount <= 1 ? '次ビルド候補' : '素材候補';
     };
-    const topTaken = Object.entries(result.damageTakenByRole).sort((a, b) => b[1] - a[1])[0];
+    const a = result.analysis;
+    const nameOfUnit = (id: string) => this.run?.battle.units.find((u) => u.id === id)?.name ?? id;
+    const linkNames = new Map<string, string>();
+    for (const link of this.run.derived.links) linkNames.set(link.id, link.name);
+    for (const meta of this.run.derived.metaRules) linkNames.set(meta.id, meta.name);
+    const topEntries = (record: Record<string, number>, label: (id: string) => string, limit = 6) =>
+      Object.entries(record).sort((x, y) => y[1] - x[1]).slice(0, limit)
+        .map(([id, value]) => `<div class="analysis-row"><span>${esc(label(id))}</span><b>${Math.round(value)}</b></div>`).join('');
     return `
     <section class="panel result-hero stack">
       <div class="outcome">${outcome}</div>
-      <p>Wave ${result.wave} / 撃破 ${result.kills} / 最大連鎖 ${result.maxChain} / 素材 +${result.materials}</p>
+      <p>Wave ${result.wave} / 撃破 ${result.kills} / 最大連鎖深度 ${result.maxChain} / 素材 +${result.materials}</p>
+      <p class="muted">戦闘時間 ${result.time.toFixed(0)}秒 / イベント ${result.eventCount}件</p>
       ${result.lostDrops ? `<p class="lost">未確定ドロップ ${result.lostDrops}個と素材 ${result.lostMaterials} を失いました。</p>` : ''}
-      ${result.outcome === 'defeat' && topTaken ? `<p class="muted">事実: 最も受けた攻撃は${esc(ENEMY_DEFS[topTaken[0] as keyof typeof ENEMY_DEFS]?.name ?? topTaken[0])}からでした。対策は推定です。守りの羽根や範囲・連鎖で編成を崩す構成を試す価値があります。</p>` : ''}
+    </section>
+    <section class="panel stack">
+      <h2>戦闘分析</h2>
+      <div class="analysis-grid">
+        <div class="stat"><b>与ダメージ</b><span>${Math.round(a.totalDamageByParty)}</span></div>
+        <div class="stat"><b>被ダメージ</b><span>${Math.round(a.totalDamageByEnemies)}</span></div>
+        <div class="stat"><b>AP消費 / 獲得</b><span>${a.apSpent} / ${a.apGained}</span></div>
+        <div class="stat"><b>AP不発</b><span>${a.apFizzles}回</span></div>
+        <div class="stat"><b>連鎖回数</b><span>${a.chainCount}</span></div>
+        <div class="stat"><b>最大連鎖イベント</b><span>${a.maxChainEvents}</span></div>
+        <div class="stat"><b>召喚ダメージ</b><span>${Math.round(a.summonDamage)}</span></div>
+        <div class="stat"><b>状態異常ダメージ</b><span>${Math.round(a.statusDamage)}</span></div>
+      </div>
+      <h3>ユニット別ダメージ</h3>
+      ${topEntries(a.damageByUnit, nameOfUnit)}
+      <h3>リンク別ダメージ（寄与）</h3>
+      ${topEntries(a.damageByLink, (id) => linkNames.get(id) ?? nameOfUnit(id))}
+      <h3>トリガー発動回数</h3>
+      ${topEntries(a.triggerActivations, (id) => linkNames.get(id) ?? id)}
+      <h3>効果実行回数</h3>
+      ${topEntries(a.effectExecutions, (id) => id)}
+      <h3>回復・シールド寄与</h3>
+      ${topEntries(a.healingByUnit, (id) => `${nameOfUnit(id)} 回復`)}
+      ${topEntries(a.shieldByUnit, (id) => `${nameOfUnit(id)} シールド`)}
+      ${Object.keys(a.chainStopReasons).length ? `<p class="muted">連鎖停止理由: ${esc(Object.entries(a.chainStopReasons).map(([k, v]) => `${k} x${v}`).join(' / '))}</p>` : ''}
     </section>
     <section class="stack">
       <h2>確定したドロップ</h2>
@@ -397,15 +616,18 @@ export class App {
   private startRun(): void {
     this.runBuild = deriveBuild(this.profile);
     const seed = Math.floor(Math.random() * 2 ** 31);
-    const { run } = createRun(this.runBuild, this.profile.progress.ground, this.profile.progress.layer, seed);
-    this.run = run;
-    this.speed = 1;
+    this.run = createRun(
+      this.runBuild, this.profile.progress.ground, this.profile.progress.layer,
+      seed, this.profile.metaPresetId ?? 'meta-chain',
+    );
+    this.speed = 2;
     this.paused = false;
     this.confirmRetreat = false;
     this.resultApplied = false;
+    this.lastWave = 1;
     this.screen = 'battle';
     this.render();
-    this.toast(`Wave 1開始。敵${run.enemies.length}体`);
+    this.toast('Wave 1開始。ATBが満ちたユニットから行動します');
   }
 
   private applyResult(): void {
@@ -428,189 +650,54 @@ export class App {
     this.autosaver.flush(profile);
   }
 
-  private handleEvents(events: BattleEvent[]): void {
-    for (const event of events) {
-      if (event.type === 'checkpoint') this.toast(`チェックポイント確定。ドロップ${event.drops}個、素材${event.materials}`);
-      else if (event.type === 'drop' && ['SR', 'SSR', 'L'].includes(event.item.rarity)) this.toast(`${event.item.rarity} ${itemName(event.item)}を拾った（未確定）`);
-      else if (event.type === 'special') this.toast(`特殊攻撃: ${event.name}`);
-      else if (event.type === 'wave' && event.wave > 1) this.toast(`Wave ${event.wave}開始。敵${event.enemies}体`);
-      else if (event.type === 'finished') {
-        this.applyResult();
-        this.screen = 'result';
-        this.render();
-      }
-    }
+  private finishBattleUi(): void {
+    this.applyResult();
+    this.screen = 'result';
+    this.render();
   }
 
   private startBattleLoop(): void {
-    const canvas = this.root.querySelector<HTMLCanvasElement>('#arena');
-    if (!canvas || !this.run || !this.runBuild) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const cssSize = canvas.clientWidth || 360;
-    canvas.width = ARENA_SIZE;
-    canvas.height = ARENA_SIZE;
-    void dpr; void cssSize;
+    if (!this.run) return;
+    const root = this.root.querySelector<HTMLElement>('#battle-root');
+    if (!root) return;
+    root.innerHTML = this.battleRootHtml();
     this.lastTs = performance.now();
-    this.accumulator = 0;
+    this.lastDomUpdate = 0;
     const frame = (ts: number) => {
-      if (this.screen !== 'battle' || !this.run || !this.runBuild) return;
+      if (this.screen !== 'battle' || !this.run) return;
       const elapsed = Math.min(0.1, (ts - this.lastTs) / 1000);
       this.lastTs = ts;
       if (!this.paused && this.run.phase === 'fighting') {
-        this.accumulator += elapsed * this.speed;
-        const step = 1 / 30;
-        while (this.accumulator >= step) {
-          const events = stepRun(this.run, this.runBuild, step);
-          this.accumulator -= step;
-          this.handleEvents(events);
-          if (this.screen !== 'battle') return;
+        // 演出速度はシミュレーションの進み方だけを変え、結果は変えない
+        let remaining = elapsed * this.speed;
+        while (remaining > 0 && this.run.phase === 'fighting') {
+          const chunk = Math.min(0.25, remaining);
+          stepRun(this.run, chunk);
+          remaining -= chunk;
+        }
+        if (this.run.battle.wave !== this.lastWave) {
+          this.lastWave = this.run.battle.wave;
+          this.toast(`Wave ${this.lastWave}開始。ドロップは確定済みです`);
+        }
+        if ((this.run.phase as string) === 'finished') {
+          this.finishBattleUi();
+          return;
         }
       }
-      this.drawBattle(ctx);
-      this.updateHud();
+      if (ts - this.lastDomUpdate > 90) {
+        this.lastDomUpdate = ts;
+        const el = this.root.querySelector<HTMLElement>('#battle-root');
+        if (el) {
+          const logEl = el.querySelector<HTMLElement>('.battle-log');
+          const scrollTop = logEl?.scrollTop ?? 0;
+          el.innerHTML = this.battleRootHtml();
+          const nextLog = el.querySelector<HTMLElement>('.battle-log');
+          if (nextLog) nextLog.scrollTop = scrollTop;
+        }
+      }
       this.raf = requestAnimationFrame(frame);
     };
-    this.drawBattle(ctx);
-    this.updateHud();
     this.raf = requestAnimationFrame(frame);
-  }
-
-  private updateHud(): void {
-    if (!this.run) return;
-    const set = (id: string, text: string) => { const el = this.root.querySelector(id); if (el) el.textContent = text; };
-    set('#hud-wave', `${this.run.wave} / 3`);
-    set('#hud-enemies', String(this.run.enemies.length));
-    set('#hud-kills', String(this.run.kills));
-    set('#hud-chain', String(this.run.maxChain));
-    set('#hud-hp-num', `${Math.max(0, Math.ceil(this.run.hero.hp))} / ${this.run.hero.maxHp}`);
-    set('#hud-pending', `未確定 ${this.run.pendingDrops.length}個`);
-    const hp = this.root.querySelector<HTMLElement>('#hud-hp');
-    if (hp) hp.style.width = `${Math.max(0, (this.run.hero.hp / this.run.hero.maxHp) * 100)}%`;
-    const gauge = this.root.querySelector<HTMLElement>('#hud-gauge');
-    if (gauge) gauge.style.width = `${this.run.hero.gauge}%`;
-  }
-
-  private drawBattle(ctx: CanvasRenderingContext2D): void {
-    if (!this.run || !this.runBuild) return;
-    const run = this.run;
-    ctx.clearRect(0, 0, ARENA_SIZE, ARENA_SIZE);
-    ctx.fillStyle = '#0e2a33';
-    ctx.fillRect(0, 0, ARENA_SIZE, ARENA_SIZE);
-    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= ARENA_SIZE; x += 72) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, ARENA_SIZE); ctx.stroke(); }
-    for (let y = 0; y <= ARENA_SIZE; y += 72) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(ARENA_SIZE, y); ctx.stroke(); }
-    ctx.strokeStyle = 'rgba(255,217,59,0.25)';
-    ctx.beginPath(); ctx.arc(360, 360, 300, 0, Math.PI * 2); ctx.stroke();
-
-    for (const fx of run.fx) {
-      ctx.globalAlpha = Math.max(0, Math.min(1, fx.t * 2.4));
-      if (fx.x2 !== undefined && fx.y2 !== undefined) {
-        ctx.strokeStyle = fx.color; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.moveTo(fx.x, fx.y); ctx.lineTo(fx.x2, fx.y2); ctx.stroke();
-      } else if (fx.r) {
-        ctx.strokeStyle = fx.color; ctx.fillStyle = fx.color; ctx.lineWidth = 4;
-        if (fx.shape === 'fan') {
-          ctx.globalAlpha *= 0.35;
-          ctx.beginPath(); ctx.moveTo(fx.x, fx.y);
-          ctx.arc(fx.x, fx.y, fx.r, (fx.angle ?? 0) - 1.25, (fx.angle ?? 0) + 1.25);
-          ctx.closePath(); ctx.fill();
-        } else {
-          ctx.beginPath(); ctx.arc(fx.x, fx.y, fx.r, 0, Math.PI * 2); ctx.stroke();
-        }
-      } else if (fx.text) {
-        ctx.fillStyle = fx.color;
-        ctx.font = 'bold 17px system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(fx.text, fx.x, fx.y);
-      }
-      ctx.globalAlpha = 1;
-    }
-
-    for (const e of run.enemies) {
-      const def = ENEMY_DEFS[e.role];
-      ctx.fillStyle = def.color;
-      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      if (def.shape === 'shield') {
-        ctx.moveTo(e.x, e.y - e.radius);
-        ctx.lineTo(e.x + e.radius, e.y - e.radius * 0.4);
-        ctx.lineTo(e.x + e.radius * 0.7, e.y + e.radius);
-        ctx.lineTo(e.x - e.radius * 0.7, e.y + e.radius);
-        ctx.lineTo(e.x - e.radius, e.y - e.radius * 0.4);
-        ctx.closePath();
-      } else if (def.shape === 'triangle') {
-        ctx.moveTo(e.x, e.y - e.radius);
-        ctx.lineTo(e.x + e.radius, e.y + e.radius);
-        ctx.lineTo(e.x - e.radius, e.y + e.radius);
-        ctx.closePath();
-      } else if (def.shape === 'crown') {
-        ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
-      } else {
-        ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
-      }
-      ctx.fill(); ctx.stroke();
-      if (def.shape === 'cross') {
-        ctx.strokeStyle = '#fff'; ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(e.x - 7, e.y); ctx.lineTo(e.x + 7, e.y);
-        ctx.moveTo(e.x, e.y - 7); ctx.lineTo(e.x, e.y + 7);
-        ctx.stroke();
-      }
-      if (def.shape === 'crown') {
-        ctx.fillStyle = '#ffd93b';
-        ctx.beginPath();
-        ctx.moveTo(e.x - 16, e.y - e.radius - 4);
-        ctx.lineTo(e.x - 8, e.y - e.radius - 16);
-        ctx.lineTo(e.x, e.y - e.radius - 5);
-        ctx.lineTo(e.x + 8, e.y - e.radius - 16);
-        ctx.lineTo(e.x + 16, e.y - e.radius - 4);
-        ctx.closePath(); ctx.fill();
-      }
-      if (e.telegraphT > 0) {
-        ctx.strokeStyle = 'rgba(239,68,68,0.8)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 5]);
-        ctx.beginPath(); ctx.moveTo(e.x, e.y); ctx.lineTo(run.hero.x, run.hero.y); ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.fillRect(e.x - 20, e.y - e.radius - 12, 40, 5);
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(e.x - 20, e.y - e.radius - 12, 40 * Math.max(0, e.hp / e.maxHp), 5);
-      ctx.fillStyle = '#fff';
-      ctx.font = 'bold 11px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(def.name, e.x, e.y + 4);
-    }
-
-    ctx.fillStyle = this.runBuild.mainDef.color;
-    for (const shot of run.shots) { ctx.beginPath(); ctx.arc(shot.x, shot.y, 6, 0, Math.PI * 2); ctx.fill(); }
-    ctx.fillStyle = '#ef4444';
-    for (const shot of run.enemyShots) { ctx.beginPath(); ctx.arc(shot.x, shot.y, 7, 0, Math.PI * 2); ctx.fill(); }
-
-    const hero = run.hero;
-    ctx.fillStyle = '#ffd93b';
-    ctx.strokeStyle = '#c9920e';
-    ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(hero.x, hero.y, 25, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#fff3b0';
-    ctx.beginPath(); ctx.ellipse(hero.x, hero.y + 8, 14, 11, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#1d4ed8';
-    ctx.beginPath(); ctx.arc(hero.x - 8, hero.y - 5, 4, 0, Math.PI * 2); ctx.arc(hero.x + 8, hero.y - 5, 4, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#f97316';
-    ctx.beginPath();
-    ctx.moveTo(hero.x - 6, hero.y + 2); ctx.lineTo(hero.x + 6, hero.y + 2); ctx.lineTo(hero.x, hero.y + 12);
-    ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = this.runBuild.mainDef.color;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(hero.x, hero.y);
-    ctx.lineTo(hero.x + Math.cos(hero.face) * 40, hero.y + Math.sin(hero.face) * 40);
-    ctx.stroke();
   }
 
   private parseSlot(value: string): SlotRef {
@@ -678,9 +765,17 @@ export class App {
       case 'bag-kind':
         this.bagKind = target.dataset.kind as 'main' | 'skill';
         this.selectedBagId = null;
+        this.selectedBundleKey = null;
         this.confirmSalvageId = null;
         this.render();
         break;
+      case 'bag-bundle': {
+        const key = target.dataset.key!;
+        this.selectedBundleKey = this.selectedBundleKey === key ? null : key;
+        this.confirmSalvageId = null;
+        this.render();
+        break;
+      }
       case 'bag-item':
         this.selectedBagId = target.dataset.id!;
         this.confirmSalvageId = null;
@@ -745,7 +840,21 @@ export class App {
         this.render();
         break;
       case 'retreat-confirm':
-        if (this.run) this.handleEvents(retreatRun(this.run));
+        if (this.run) {
+          retreatRun(this.run);
+          this.finishBattleUi();
+        }
+        break;
+      case 'meta-preset': {
+        const id = target.dataset.id!;
+        this.setProfile({ ...this.profile, metaPresetId: id });
+        this.render();
+        this.toast('メタルールを変更した。容量を確認して');
+        break;
+      }
+      case 'log-mode':
+        this.logMode = this.logMode === 'important' ? 'all' : 'important';
+        this.render();
         break;
       case 'initialize-corrupt':
         this.profile = initializeAfterCorrupt(this.storage);

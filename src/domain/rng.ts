@@ -13,7 +13,11 @@ export class Rng {
   pick<T>(items: readonly T[]): T { return items[Math.floor(this.next() * items.length)]; }
 }
 
-export interface RngStreams { spawn: Rng; loot: Rng; combat: Rng; }
+// 用途別ストリーム。演出用(visual)が戦闘結果に影響しないよう分離する。
+export interface RngStreams {
+  run: Rng; spawn: Rng; combat: Rng; drop: Rng; workshop: Rng; visual: Rng;
+  loot: Rng; // dropの別名（既存呼び出し互換ではなく同一実体を指す）
+}
 
 function hashSeed(seed: number, salt: string): number {
   let h = seed >>> 0;
@@ -22,9 +26,18 @@ function hashSeed(seed: number, salt: string): number {
 }
 
 export function createRngStreams(seed: number): RngStreams {
+  const drop = new Rng(hashSeed(seed, 'drop'));
   return {
+    run: new Rng(hashSeed(seed, 'run')),
     spawn: new Rng(hashSeed(seed, 'spawn')),
-    loot: new Rng(hashSeed(seed, 'loot')),
     combat: new Rng(hashSeed(seed, 'combat')),
+    drop,
+    workshop: new Rng(hashSeed(seed, 'workshop')),
+    visual: new Rng(hashSeed(seed, 'visual')),
+    loot: drop,
   };
+}
+
+export function hashSeedFor(seed: number, salt: string): number {
+  return hashSeed(seed, salt);
 }

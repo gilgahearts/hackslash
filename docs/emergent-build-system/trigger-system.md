@@ -1,6 +1,6 @@
 # トリガー・イベント・条件判定システム
 
-> 状態: **設計検討案（未実装）**
+> 状態: **初期実装済み**（50種全実装ではない。範囲は implementation-notes.md）
 > 作成: 2027-01-01
 > 関連: [battle-resolution.md](battle-resolution.md)、[links-and-meta-rules.md](links-and-meta-rules.md)
 
