@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>主砲ハクスラ｜連鎖戦闘プロトタイプ</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#141c31;--panel2:#1b2740;--line:#2a3855;--text:#edf3ff;--muted:#9eacc6;--blue:#68a8ff;--green:#55d6a0;--red:#ff747e;--gold:#ffc96b;--purple:#c49aff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#182747 0,#0b1020 55%);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+button{font:inherit;color:inherit;border:1px solid var(--line);background:#24324e;border-radius:10px;padding:10px 13px;cursor:pointer}button:hover{filter:brightness(1.15)}button:disabled{opacity:.4;cursor:not-allowed}.primary{background:#2868c7;border-color:#4388e8}.subtle{background:#172239}.danger{background:#542b3b;border-color:#854454}
+.app{max-width:1100px;margin:auto;padding:18px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.eyebrow{font-size:11px;letter-spacing:.14em;color:var(--blue);font-weight:800}.title{font-size:clamp(20px,4vw,29px);font-weight:850;letter-spacing:.02em}.pill{border:1px solid #34634f;color:var(--green);background:#15362d;padding:5px 10px;border-radius:999px;font-size:11px;font-weight:700}
+.layout{display:grid;grid-template-columns:1.1fr .9fr;gap:14px}.panel{background:linear-gradient(145deg,rgba(24,34,57,.97),rgba(17,25,43,.97));border:1px solid var(--line);border-radius:16px;padding:15px;box-shadow:0 12px 30px #0003}.panel h2{font-size:14px;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center}.muted{color:var(--muted)}.small{font-size:11px}.team{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}.unit{background:var(--panel2);border:1px solid var(--line);border-radius:13px;padding:10px;min-width:0}.unit.dead{opacity:.38;filter:grayscale(1)}.unit.active{border-color:var(--gold);box-shadow:0 0 0 1px #ffc96b44}.avatar{height:55px;display:grid;place-items:center;font-size:32px;background:#ffffff09;border-radius:9px;margin-bottom:8px}.unitname{font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.role{font-size:10px;color:var(--muted)}.bar{height:7px;background:#080e1b;border-radius:8px;overflow:hidden;margin:7px 0 4px}.fill{height:100%;background:linear-gradient(90deg,#2fb981,#72e4a8);transition:width .25s}.enemy .fill{background:linear-gradient(90deg,#d34c65,#ff9b7b)}.stat{font-size:10px;color:var(--muted);display:flex;justify-content:space-between}.intent{margin-top:8px;padding:5px 7px;border-radius:7px;background:#392b36;color:#ffbdc2;font-size:10px;min-height:27px}.aprow{display:flex;justify-content:space-between;align-items:center;margin:12px 0 5px}.apdots{display:flex;gap:4px}.dot{width:13px;height:7px;border-radius:4px;background:#34415b}.dot.on{background:var(--gold)}.battlefield{display:grid;gap:13px}.divider{height:1px;background:var(--line);margin:12px 0}.stage{min-height:120px;border:1px dashed #3b4c6d;border-radius:12px;padding:12px;background:linear-gradient(135deg,#17243c,#10182a)}.stagehead{display:flex;justify-content:space-between;align-items:center;gap:8px}.stepnum{font-size:11px;color:var(--blue);font-weight:800}.eventtitle{font-size:19px;font-weight:850;margin:8px 0 3px}.result{color:var(--green);font-weight:800;font-size:16px}.chainpath{font-size:12px;color:var(--muted);margin-top:9px}.controls{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}.controls button{flex:1;min-width:90px}.timeline{display:flex;gap:5px;margin:12px 0}.tick{height:5px;flex:1;background:#33415d;border-radius:4px}.tick.done{background:var(--green)}.tick.current{background:var(--gold)}.feed{max-height:270px;overflow:auto;display:flex;flex-direction:column;gap:7px}.feeditem{padding:8px 10px;background:#ffffff06;border-left:2px solid #49658f;border-radius:6px;font-size:12px}.feeditem strong{color:#dce9ff}.feeditem .tag{color:var(--purple);font-size:10px;margin-right:6px}.footer{margin-top:14px;color:var(--muted);font-size:11px;text-align:center}.row{display:flex;justify-content:space-between;align-items:center;gap:8px}.turnbadge{font-size:10px;padding:4px 7px;border-radius:6px;background:#263650;color:#c8d8f2}.notice{font-size:11px;color:var(--muted);line-height:1.6}
+@media(max-width:760px){.layout{grid-template-columns:1fr}.app{padding:12px}.team{gap:6px}.unit{padding:8px}.avatar{height:45px;font-size:27px}.panel{padding:12px}}
+</style>
+</head>
+<body>
+<div class="app">
+ <header class="top"><div><div class="eyebrow">MAIN CANNON HACK & SLASH / COMBAT LAB</div><div class="title">連鎖戦闘プロトタイプ</div><div class="muted small">ROUND-BASED AUTO BATTLE · 3 ALLIES vs 3 ENEMIES</div></div><span class="pill">PLAYABLE PROTOTYPE</span></header>
+ <div class="layout">
+  <main class="battlefield">
+   <section class="panel">
+    <h2><span>味方パーティ</span><span class="turnbadge">3 UNITS</span></h2><div class="team" id="allies"></div>
+    <div class="aprow"><strong>共有AP</strong><strong id="aptext">10 / 15</strong></div><div class="apdots" id="apdots"></div>
+   </section>
+   <section class="panel">
+    <h2><span>敵パーティ</span><span class="turnbadge">ENEMY INTENT</span></h2><div class="team" id="enemies"></div>
+    <div class="notice" style="margin-top:10px">敵の行動予告はラウンド開始時に決定。行動前に対象が倒れた場合のみ再判定します。</div>
+   </section>
+   <section class="panel">
+    <div class="row"><h2 style="margin:0">連鎖ステップ再生</h2><span class="turnbadge" id="roundLabel">ROUND 01</span></div>
+    <div class="timeline" id="timeline"></div>
+    <div class="stage" id="stage">
+     <div class="stagehead"><span class="stepnum">READY</span><span class="turnbadge">CHAIN VIEW</span></div>
+     <div class="eventtitle">戦闘開始準備</div><div class="muted">「ラウンド開始」で自動戦闘を開始します。</div>
+    </div>
+    <div class="controls">
+     <button class="primary" id="startBtn">▶ ラウンド開始</button>
+     <button id="prevBtn" class="subtle" disabled>← 戻る</button>
+     <button id="nextBtn" class="subtle" disabled>次のステップ →</button>
+     <button id="autoBtn" class="subtle" disabled>▶ 自動再生</button>
+     <button id="skipBtn" class="subtle" disabled>⏭ 連鎖スキップ</button>
+     <button id="resetBtn" class="danger">リセット</button>
+    </div>
+    <div class="row" style="margin-top:10px"><span class="muted small">再生速度</span><select id="speed" style="background:#172239;color:var(--text);border:1px solid var(--line);padding:6px;border-radius:8px"><option value="1500">ゆっくり</option><option value="850" selected>標準</option><option value="300">速い</option></select></div>
+   </section>
+  </main>
+  <aside class="battlefield">
+   <section class="panel">
+    <h2>戦闘状況 <span class="turnbadge" id="status">待機中</span></h2>
+    <div class="row"><span class="muted">現在の行動者</span><strong id="actor">---</strong></div>
+    <div class="divider"></div>
+    <div class="row"><span class="muted">ラウンド</span><strong id="roundNum">1</strong></div>
+    <div class="row" style="margin-top:8px"><span class="muted">連鎖イベント</span><strong id="eventCount">0</strong></div>
+    <div class="row" style="margin-top:8px"><span class="muted">撃破数</span><strong id="killCount">0</strong></div>
+    <div class="row" style="margin-top:8px"><span class="muted">戦闘結果</span><strong id="outcome">進行前</strong></div>
+   </section>
+   <section class="panel">
+    <h2>イベントログ <span class="muted small">因果関係の記録</span></h2>
+    <div class="feed" id="feed"><div class="feeditem muted">戦闘を開始すると、発生したイベントがここに記録されます。</div></div>
+   </section>
+   <section class="panel">
+    <h2>この試作で確認できること</h2>
+    <div class="notice">・味方3体／敵3体の速度順オート戦闘<br>・敵の行動予告<br>・一つの行動から派生した連鎖の順次再生<br>・AP消費とAP不足による効果不発<br>・撃破、反撃、防御反応などのイベント記録<br><br>※演出を進めても戦闘結果は変化しません。これは固定ルールの簡易シミュレーターです。</div>
+   </section>
+  </aside>
+ </div>
+ <div class="footer">Prototype v0.1 · HTML / CSS / JavaScript · ローカル単体動作</div>
+</div>
+<script>
+const initial=()=>({
+ round:1,ap:10,kills:0,events:[],queue:[],cursor:0,playing:false,phase:"ready",order:[],orderIndex:0,
+ allies:[
+  {id:"a1",name:"レオン",role:"剣士",icon:"⚔️",hp:820,max:1000,spd:120,atk:115,alive:true},
+  {id:"a2",name:"ミラ",role:"魔導士",icon:"🔮",hp:640,max:800,spd:105,atk:100,alive:true},
+  {id:"a3",name:"ガルド",role:"盾役",icon:"🛡️",hp:1100,max:1200,spd:75,atk:65,alive:true}
+ ],
+ enemies:[
+  {id:"e1",name:"ゴブリン",role:"斥候",icon:"👹",hp:300,max:500,spd:95,atk:55,alive:true,intent:"通常攻撃",target:"レオン"},
+  {id:"e2",name:"スケルトン",role:"弓兵",icon:"💀",hp:470,max:600,spd:85,atk:65,alive:true,intent:"狙撃",target:"ミラ"},
+  {id:"e3",name:"呪術師",role:"術師",icon:"🧙",hp:520,max:700,spd:70,atk:45,alive:true,intent:"呪いの波動",target:"味方全体"}
+ ]
+});
+let S=initial(), timer=null;
+const $=id=>document.getElementById(id);
+function all(){return [...S.allies,...S.enemies]}
+function unit(id){return all().find(x=>x.id===id)}
+function alive(side){return S[side].filter(x=>x.alive)}
+function render(){
+ $("allies").innerHTML=S.allies.map(u=>card(u,false)).join("");
+ $("enemies").innerHTML=S.enemies.map(u=>card(u,true)).join("");
+ $("aptext").textContent=`${S.ap} / 15`;
+ $("apdots").innerHTML=Array.from({length:15},(_,i)=>`<span class="dot ${i<S.ap?'on':''}"></span>`).join("");
+ $("roundLabel").textContent=`ROUND ${String(S.round).padStart(2,"0")}`;
+ $("roundNum").textContent=S.round;
+ $("eventCount").textContent=S.events.length;
+ $("killCount").textContent=S.kills;
+ $("actor").textContent=S.currentActor||"---";
+ $("status").textContent=S.phase==="ready"?"待機中":S.phase==="playback"?"連鎖再生中":S.phase==="done"?"ラウンド終了":"戦闘中";
+ $("outcome").textContent=alive("enemies").length===0?"勝利":alive("allies").length===0?"敗北":"進行中";
+ $("timeline").innerHTML=S.events.map((e,i)=>`<span class="tick ${i<S.cursor?'done':i===S.cursor?'current':''}"></span>`).join("");
+ $("prevBtn").disabled=S.cursor<=0;$("nextBtn").disabled=S.cursor>=S.events.length-1;$("autoBtn").disabled=!S.events.length;$("skipBtn").disabled=!S.events.length;
+ $("startBtn").disabled=S.phase==="playback"||S.phase==="done";
+ $("startBtn").textContent=S.phase==="ready"?"▶ ラウンド開始":"▶ 次のラウンド";
+}
+function card(u,enemy){
+ let pct=Math.max(0,u.hp/u.max*100),intent=enemy?(u.alive?u.intent:"撃破済み"):"SPD "+u.spd;
+ return `<div class="unit ${u.alive?'':'dead'}"><div class="avatar">${u.icon}</div><div class="unitname">${u.name}</div><div class="role">${u.role} · ${intent}</div><div class="bar"><div class="fill" style="width:${pct}%"></div></div><div class="stat"><span>${Math.max(0,u.hp)} / ${u.max} HP</span><span>${Math.round(pct)}%</span></div>${enemy?`<div class="intent">${u.alive?'予告：'+u.intent+' → '+u.target:'行動不能'}</div>`:''}</div>`;
+}
+function log(e){S.feed??=[];S.feed.unshift(e)}
+function addEvent(actor,kind,title,desc,result,target,reason,ap=0){
+ S.events.push({actor,kind,title,desc,result,target,reason,ap});
+}
+function damage(target,amount,source,kind="ダメージ"){
+ if(!target.alive)return false;
+ target.hp=Math.max(0,target.hp-amount);
+ addEvent(source,kind,`${target.name}に${amount}ダメージ`,`${source}の効果が命中。`,`${amount} ダメージ`,target.name,kind);
+ log(`<strong>${source}</strong> → ${target.name}：${amount}ダメージ`);
+ if(target.hp===0){target.alive=false;S.kills++;addEvent(source,"撃破","敵を撃破！",`${target.name}のHPが0になった。`,"撃破",target.name,"撃破イベント");log(`<strong>${target.name}</strong> 撃破`);return true}
+ return false;
+}
+function alliesTurn(actor){
+ let target=alive("enemies").sort((a,b)=>a.hp-b.hp)[0];if(!target)return;
+ let crit=actor.id==="a1";
+ let dealt=actor.atk;
+ damage(target,dealt,actor.name,"通常攻撃");
+ if(crit && target.alive){
+  addEvent("会心追撃リンク","トリガー","クリティカル検知","レオンの攻撃が会心扱いで追加効果を起動。","条件成立",target.name,"クリティカル");
+  if(S.ap>=2){S.ap-=2;let killed=damage(target,75,"会心追撃","追撃");addEvent("会心追撃リンク","効果","追撃を実行","APを2消費して追加攻撃。","AP -2",target.name,"追撃効果",2);
+   if(killed) explosion(target);
+  }else addEvent("会心追撃リンク","不発","AP不足","必要AP 2に対し残りAPが不足。","不発",target.name,"AP不足");
+ }
+ if(actor.id==="a2" && target.alive && S.ap>=2){
+  S.ap-=2;addEvent("ミラ","効果","魔弾の刻印","対象に次の撃破連鎖を誘発する刻印。","AP -2",target.name,"刻印",2);
+ }
+ if(actor.id==="a3" && S.ap>=1){S.ap-=1;addEvent("ガルド","効果","守護障壁","味方全体に防御シールドを付与。","AP -1","味方全体","防御",1)}
+}
+function explosion(deadTarget){
+ let targets=alive("enemies").slice();
+ if(!targets.length)return;
+ if(S.ap>=3){S.ap-=3;addEvent("死の爆発リンク","トリガー","撃破を検知","敵撃破イベントを検出。","条件成立",deadTarget.name,"敵撃破");
+  targets.forEach(t=>{damage(t,80,"死の爆発","範囲ダメージ");if(t.alive&&S.ap>=2){S.ap-=2;addEvent("燃焼拡散リンク","効果","燃焼付与","爆発ダメージを受けた敵に燃焼。","燃焼 2ラウンド",t.name,"状態異常",2)}});
+ }else addEvent("死の爆発リンク","不発","AP不足","必要AP 3に対し残りAPが不足。","不発","周囲の敵","AP不足");
+}
+function enemyTurn(actor){
+ if(!actor.alive)return;
+ let target;
+ if(actor.id==="e3"){
+  addEvent(actor.name,"敵行動","呪いの波動","敵全体への範囲攻撃。","味方全体に45ダメージ","味方全体","敵の予告行動");
+  alive("allies").forEach(a=>damage(a,45,actor.name,"範囲攻撃"));
+  if(S.ap>=1){S.ap--;addEvent("ガルド","防御反応","被弾を検知","味方が範囲攻撃を受けたことに反応。","味方全体にシールド30","味方全体","被弾反応",1)}
+ }else{
+  target=actor.id==="e2"?unit("a2"):unit("a1");
+  if(!target.alive)target=alive("allies")[0];
+  if(target)damage(target,actor.atk,actor.name,actor.intent);
+ }
+}
+function startRound(){
+ if(alive("enemies").length===0||alive("allies").length===0){S.phase="done";render();return}
+ S.ap=10;S.events=[];S.cursor=0;S.feed=[];S.currentActor="";
+ S.enemies.forEach(e=>{if(e.alive){e.intent=e.id==="e3"?"呪いの波動":e.id==="e2"?"狙撃":"通常攻撃";e.target=e.id==="e3"?"味方全体":e.id==="e2"?"ミラ":"レオン"}});
+ S.order=all().filter(u=>u.alive).sort((a,b)=>b.spd-a.spd||a.id.localeCompare(b.id));S.orderIndex=0;
+ S.phase="playback";log(`<strong>ROUND ${S.round}</strong> 開始：APを10に回復。行動順を確定。`);
+ while(S.orderIndex<S.order.length){
+  let actor=S.order[S.orderIndex++];if(!actor.alive)continue;
+  S.currentActor=actor.name;
+  addEvent(actor.name,"行動開始",`${actor.name}の行動`,`${actor.name}が行動順に到達。`,"行動開始",actor.name,"速度順");
+  if(S.allies.includes(actor))alliesTurn(actor);else enemyTurn(actor);
+  if(alive("enemies").length===0||alive("allies").length===0)break;
+ }
+ addEvent("ラウンド処理","ラウンド終了","ラウンド終了","全ユニットの行動と連鎖が完了。","次ラウンドへ","全体","ラウンド終了");
+ S.cursor=0;S.phase="playback";render();showStep();
+}
+function showStep(){
+ if(!S.events.length)return;
+ const e=S.events[S.cursor];
+ $("stage").innerHTML=`<div class="stagehead"><span class="stepnum">STEP ${String(S.cursor+1).padStart(2,"0")} / ${S.events.length}</span><span class="turnbadge">${e.kind}</span></div><div class="eventtitle">${e.title}</div><div class="muted">${e.actor} · 対象：${e.target}</div><p style="margin:9px 0">${e.desc}</p><div class="result">${e.result}</div><div class="chainpath">発生理由：${e.reason}${e.ap?` · AP消費 ${e.ap}`:""}</div>`;
+ $("timeline").innerHTML=S.events.map((x,i)=>`<span class="tick ${i<S.cursor?'done':i===S.cursor?'current':''}"></span>`).join("");
+ $("feed").innerHTML=(S.feed||[]).map(x=>`<div class="feeditem">${x}</div>`).join("");
+ $("eventCount").textContent=S.events.length;$("killCount").textContent=S.kills;$("aptext").textContent=`${S.ap} / 15`;$("apdots").innerHTML=Array.from({length:15},(_,i)=>`<span class="dot ${i<S.ap?'on':''}"></span>`).join("");
+ $("prevBtn").disabled=S.cursor===0;$("nextBtn").disabled=S.cursor>=S.events.length-1;
+ $("status").textContent="連鎖再生中";$("outcome").textContent=alive("enemies").length===0?"勝利":alive("allies").length===0?"敗北":"進行中";
+ renderCardsOnly();
+}
+function renderCardsOnly(){$("allies").innerHTML=S.allies.map(u=>card(u,false)).join("");$("enemies").innerHTML=S.enemies.map(u=>card(u,true)).join("")}
+function next(){if(S.cursor<S.events.length-1){S.cursor++;showStep()}else finishPlayback()}
+function finishPlayback(){stop();S.phase="done";$("status").textContent="ラウンド終了";$("actor").textContent="---";$("startBtn").disabled=false;$("startBtn").textContent="▶ 次のラウンド";$("nextBtn").disabled=true;$("autoBtn").disabled=false;if(alive("enemies").length===0||alive("allies").length===0){$("status").textContent="戦闘終了";$("outcome").textContent=alive("enemies").length===0?"勝利":"敗北";$("startBtn").disabled=true}else S.round++;render()}
+function stop(){if(timer)clearInterval(timer);timer=null;S.playing=false;$("autoBtn").textContent="▶ 自動再生"}
+$("nextBtn").onclick=next;
+$("prevBtn").onclick=()=>{stop();S.cursor=Math.max(0,S.cursor-1);showStep()};
+$("skipBtn").onclick=()=>{stop();S.cursor=S.events.length-1;showStep();finishPlayback()};
+$("autoBtn").onclick=()=>{if(S.playing){stop();return}S.playing=true;$("autoBtn").textContent="Ⅱ 一時停止";timer=setInterval(()=>{if(S.cursor<S.events.length-1){S.cursor++;showStep()}else finishPlayback()},Number($("speed").value))};
+$("startBtn").onclick=()=>{stop();startRound()};
+$("resetBtn").onclick=()=>{stop();S=initial();S.kills=0;S.feed=[];render();$("stage").innerHTML='<div class="stagehead"><span class="stepnum">READY</span><span class="turnbadge">CHAIN VIEW</span></div><div class="eventtitle">戦闘開始準備</div><div class="muted">「ラウンド開始」で自動戦闘を開始します。</div>';$("feed").innerHTML='<div class="feeditem muted">戦闘を開始すると、発生したイベントがここに記録されます。</div>';$("actor").textContent="---";$("outcome").textContent="進行前"};
+render();
+</script>
+</body>
+</html>
